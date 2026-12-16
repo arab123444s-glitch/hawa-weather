@@ -17,7 +17,7 @@ class HawaWidgetProvider : HomeWidgetProvider() {
     ) {
         appWidgetIds.forEach { id ->
             val views = RemoteViews(context.packageName, R.layout.hawa_widget).apply {
-                setTextViewText(R.id.w_city, widgetData.getString("city", "هوا"))
+                setTextViewText(R.id.w_city, widgetData.getString("city", "Hawa"))
                 setTextViewText(R.id.w_temp, widgetData.getString("temp", "--°"))
                 setTextViewText(R.id.w_cond, widgetData.getString("cond", ""))
                 setTextViewText(R.id.w_hilo, widgetData.getString("hilo", ""))

@@ -3,19 +3,30 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/weather.dart';
 
 class Settings {
-  bool fahrenheit;
-  bool mph;
-  bool english;
-  Settings({this.fahrenheit = false, this.mph = false, this.english = false});
+  final bool fahrenheit;
+  final bool mph;
+
+  /// Language code chosen in settings, or null to follow the device.
+  final String? language;
+  const Settings({this.fahrenheit = false, this.mph = false, this.language});
+
+  Settings copyWith({bool? fahrenheit, bool? mph, String? language, bool systemLanguage = false}) =>
+      Settings(
+        fahrenheit: fahrenheit ?? this.fahrenheit,
+        mph: mph ?? this.mph,
+        language: systemLanguage ? null : (language ?? this.language),
+      );
 }
 
-/// Saves cities and settings on the device.
+/// Saves cities, settings and the last forecast per city on the device.
 class Storage {
   static const _kCities = 'cities';
   static const _kSelected = 'selected';
   static const _kF = 'fahrenheit';
   static const _kMph = 'mph';
-  static const _kEn = 'english';
+  static const _kEn = 'english'; // v1/v2 setting, migrated to _kLang
+  static const _kLang = 'language';
+  static const _kCache = 'fc:';
 
   Future<SharedPreferences> get _p => SharedPreferences.getInstance();
 
@@ -23,9 +34,7 @@ class Storage {
     final raw = (await _p).getString(_kCities);
     if (raw == null) return [];
     try {
-      return (jsonDecode(raw) as List)
-          .map((e) => Place.fromGeo(e as Map<String, dynamic>))
-          .toList();
+      return (jsonDecode(raw) as List).whereType<Map<String, dynamic>>().map(Place.fromGeo).toList();
     } catch (_) {
       return [];
     }
@@ -39,10 +48,12 @@ class Storage {
 
   Future<Settings> loadSettings() async {
     final p = await _p;
+    String? lang = p.getString(_kLang);
+    if (lang == null && (p.getBool(_kEn) ?? false)) lang = 'en';
     return Settings(
       fahrenheit: p.getBool(_kF) ?? false,
       mph: p.getBool(_kMph) ?? false,
-      english: p.getBool(_kEn) ?? false,
+      language: (lang == null || lang.isEmpty) ? null : lang,
     );
   }
 
@@ -50,6 +61,40 @@ class Storage {
     final p = await _p;
     await p.setBool(_kF, s.fahrenheit);
     await p.setBool(_kMph, s.mph);
-    await p.setBool(_kEn, s.english);
+    await p.remove(_kEn);
+    if (s.language == null) {
+      await p.remove(_kLang);
+    } else {
+      await p.setString(_kLang, s.language!);
+    }
   }
+
+  // ---- forecast cache (instant start, offline) ----
+
+  Future<void> saveForecast(Forecast f) async {
+    try {
+      final data = jsonEncode({
+        'at': f.fetchedAt.toIso8601String(),
+        'f': f.raw,
+        'a': f.rawAir,
+      });
+      await (await _p).setString('$_kCache${f.place.key}', data);
+    } catch (_) {}
+  }
+
+  Future<Forecast?> loadForecast(Place place) async {
+    try {
+      final s = (await _p).getString('$_kCache${place.key}');
+      if (s == null) return null;
+      final j = jsonDecode(s) as Map<String, dynamic>;
+      final at = DateTime.tryParse('${j['at']}') ?? DateTime(1970);
+      if (DateTime.now().difference(at) > const Duration(days: 9)) return null;
+      return Forecast.fromJson(place, j['f'] as Map<String, dynamic>, j['a'] as Map<String, dynamic>?,
+          fetchedAt: at);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> removeForecast(Place place) async => (await _p).remove('$_kCache${place.key}');
 }

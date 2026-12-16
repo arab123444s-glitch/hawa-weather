@@ -66,7 +66,7 @@ class Background {
       NotificationDetails(
         android: AndroidNotificationDetails(
           urgent ? 'hawa_alerts' : 'hawa_daily',
-          urgent ? 'د هوا خبرداری' : 'ورځنی لنډیز',
+          urgent ? S.t('chAlerts') : S.t('chDaily'),
           importance: urgent ? Importance.max : Importance.defaultImportance,
           priority: urgent ? Priority.high : Priority.defaultPriority,
           styleInformation: BigTextStyleInformation(body),
@@ -100,11 +100,11 @@ class Background {
       final d = f.days.first;
       final nextRain = f.hours.take(12).map((h) => h.rainChance).fold<int>(0, (a, b) => a > b ? a : b);
       await Future.wait([
-        HomeWidget.saveWidgetData<String>('city', f.place.name),
+        HomeWidget.saveWidgetData<String>('city', f.place.display),
         HomeWidget.saveWidgetData<String>('temp', Units.temp(f.current.temp)),
         HomeWidget.saveWidgetData<String>('cond', Wmo.text(f.current.code)),
         HomeWidget.saveWidgetData<String>('hilo', '${S.t('high')} ${Units.temp(d.max)}  ${S.t('low')} ${Units.temp(d.min)}'),
-        HomeWidget.saveWidgetData<String>('rain', S.en ? 'Rain $nextRain%' : 'باران $nextRain٪'),
+        HomeWidget.saveWidgetData<String>('rain', S.f('widgetRain', {'p': Units.pct(nextRain)})),
         HomeWidget.saveWidgetData<String>('updated', Units.hm(f.fetchedAt)),
       ]);
       await HomeWidget.updateWidget(androidName: 'HawaWidgetProvider', iOSName: 'HawaWidget');
@@ -115,7 +115,7 @@ class Background {
   static Future<void> runOnce() async {
     final store = Storage();
     final settings = await store.loadSettings();
-    S.en = settings.english;
+    S.lang = S.resolve(settings.language);
     Units.fahrenheit = settings.fahrenheit;
     Units.mph = settings.mph;
     final cities = await store.loadCities();
@@ -123,6 +123,7 @@ class Background {
         ? const Place(name: 'Kabul', lat: 34.5553, lon: 69.2075)
         : cities[(await store.loadSelected()).clamp(0, cities.length - 1)];
     final f = await WeatherApi().fetch(place);
+    await store.saveForecast(f);
     await updateWidget(f);
     await notifyFor(f);
   }
@@ -137,7 +138,7 @@ class Background {
     for (final a in Insights.alerts(f)) {
       final key = '$today|${a.text}';
       if (fresh.contains(key)) continue;
-      await show(key.hashCode & 0x7fffffff, '⚠️ ${S.t('alerts')} · ${f.place.name}', a.text, urgent: true);
+      await show(key.hashCode & 0x7fffffff, '⚠️ ${S.t('alerts')} · ${f.place.display}', a.text, urgent: true);
       fresh.add(key);
     }
     await prefs.setStringList('sentAlerts', fresh);
@@ -147,7 +148,7 @@ class Background {
     if (n.isNotEmpty && n.first < 0.1 && n.any((v) => v >= 0.3)) {
       final hourKey = '${today}T${DateTime.now().hour}';
       if (prefs.getString('rainSoon') != hourKey) {
-        await show(1001, '☔ ${f.place.name}', Insights.nowcastText(f));
+        await show(1001, '☔ ${f.place.display}', Insights.nowcastText(f));
         await prefs.setString('rainSoon', hourKey);
       }
     }
@@ -155,7 +156,7 @@ class Background {
     // Morning summary between 6 and 9.
     final h = DateTime.now().hour;
     if (h >= 6 && h <= 9 && prefs.getString('morning') != today) {
-      await show(1000, '${Wmo.text(f.current.code)} · ${Units.temp(f.current.temp)} · ${f.place.name}', Insights.summary(f));
+      await show(1000, '${Wmo.text(f.current.code)} · ${Units.temp(f.current.temp)} · ${f.place.display}', Insights.summary(f));
       await prefs.setString('morning', today);
     }
   }

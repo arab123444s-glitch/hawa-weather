@@ -4,10 +4,12 @@ import '../models/weather.dart';
 import '../services/weather_api.dart';
 import '../utils/strings.dart';
 
-/// City search with debounced autocomplete. Returns the chosen Place.
+/// City search with debounced autocomplete + saved-city management. Returns the chosen Place.
 class SearchScreen extends StatefulWidget {
   final WeatherApi api;
-  const SearchScreen({super.key, required this.api});
+  final List<Place> saved;
+  final Future<void> Function(Place) onRemove;
+  const SearchScreen({super.key, required this.api, required this.saved, required this.onRemove});
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -18,32 +20,51 @@ class _SearchScreenState extends State<SearchScreen> {
   Timer? _debounce;
   List<Place> _results = [];
   bool _loading = false;
+  bool _failed = false;
+  late final List<Place> _saved = [...widget.saved];
+  int _seq = 0;
 
   static const presets = [
-    Place(name: 'Kabul', region: 'کابل', country: 'Afghanistan', lat: 34.5553, lon: 69.2075),
-    Place(name: 'Kandahar', region: 'کندهار', country: 'Afghanistan', lat: 31.6133, lon: 65.7101),
-    Place(name: 'Herat', region: 'هرات', country: 'Afghanistan', lat: 34.3482, lon: 62.1997),
-    Place(name: 'Mazar-i-Sharif', region: 'مزار شریف', country: 'Afghanistan', lat: 36.7090, lon: 67.1109),
-    Place(name: 'Jalalabad', region: 'جلال اباد', country: 'Afghanistan', lat: 34.4265, lon: 70.4515),
-    Place(name: 'Peshawar', region: 'پېښور', country: 'Pakistan', lat: 34.0151, lon: 71.5249),
-    Place(name: 'Quetta', region: 'کوټه', country: 'Pakistan', lat: 30.1798, lon: 66.9750),
+    Place(name: 'Kabul', region: 'Kabul', country: 'Afghanistan', lat: 34.5553, lon: 69.2075),
+    Place(name: 'Kandahar', region: 'Kandahar', country: 'Afghanistan', lat: 31.6133, lon: 65.7101),
+    Place(name: 'Herat', region: 'Herat', country: 'Afghanistan', lat: 34.3482, lon: 62.1997),
+    Place(name: 'Mazar-i-Sharif', region: 'Balkh', country: 'Afghanistan', lat: 36.7090, lon: 67.1109),
+    Place(name: 'Jalalabad', region: 'Nangarhar', country: 'Afghanistan', lat: 34.4265, lon: 70.4515),
+    Place(name: 'Kunduz', region: 'Kunduz', country: 'Afghanistan', lat: 36.7286, lon: 68.8681),
+    Place(name: 'Peshawar', region: 'Khyber Pakhtunkhwa', country: 'Pakistan', lat: 34.0151, lon: 71.5249),
+    Place(name: 'Quetta', region: 'Balochistan', country: 'Pakistan', lat: 30.1798, lon: 66.9750),
+    Place(name: 'Dubai', region: 'Dubai', country: 'UAE', lat: 25.2048, lon: 55.2708),
+    Place(name: 'Istanbul', region: 'Istanbul', country: 'Türkiye', lat: 41.0082, lon: 28.9784),
   ];
 
   void _onChanged(String q) {
     _debounce?.cancel();
+    setState(() {});
     _debounce = Timer(const Duration(milliseconds: 350), () async {
       if (q.trim().length < 2) {
-        setState(() => _results = []);
+        setState(() {
+          _results = [];
+          _failed = false;
+        });
         return;
       }
-      setState(() => _loading = true);
+      final my = ++_seq;
+      setState(() {
+        _loading = true;
+        _failed = false;
+      });
       try {
         final r = await widget.api.searchCities(q);
-        if (mounted) setState(() => _results = r);
+        if (mounted && my == _seq) setState(() => _results = r);
       } catch (_) {
-        if (mounted) setState(() => _results = []);
+        if (mounted && my == _seq) {
+          setState(() {
+            _results = [];
+            _failed = true;
+          });
+        }
       } finally {
-        if (mounted) setState(() => _loading = false);
+        if (mounted && my == _seq) setState(() => _loading = false);
       }
     });
   }
@@ -57,41 +78,99 @@ class _SearchScreenState extends State<SearchScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final showPresets = _ctrl.text.trim().length < 2;
-    final list = showPresets ? presets : _results;
+    final searching = _ctrl.text.trim().length >= 2;
+    const ink = Color(0xFF0B1030);
+    Widget tile(Place p, {Widget? trailing}) => ListTile(
+          leading: Icon(p.gps ? Icons.near_me_rounded : Icons.place_outlined, color: Colors.white70),
+          title: Text(p.display, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+          subtitle: p.subtitle.isEmpty ? null : Text(p.subtitle, style: const TextStyle(color: Colors.white54)),
+          trailing: trailing,
+          onTap: () => Navigator.pop(context, p),
+        );
+    Widget header(String t) => Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 20, 16, 6),
+          child: Text(t.toUpperCase(),
+              style: const TextStyle(color: Colors.white54, fontSize: 12, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+        );
+
+    final List<Widget> body;
+    if (searching) {
+      if (_failed) {
+        body = [
+          Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(children: [
+              const Icon(Icons.wifi_off_rounded, color: Colors.white54, size: 40),
+              const SizedBox(height: 10),
+              Text(S.t('searchError'), style: const TextStyle(color: Colors.white70), textAlign: TextAlign.center),
+              TextButton(onPressed: () => _onChanged(_ctrl.text), child: Text(S.t('retry'))),
+            ]),
+          )
+        ];
+      } else if (_results.isEmpty && !_loading) {
+        body = [
+          Padding(
+            padding: const EdgeInsets.all(32),
+            child: Center(child: Text(S.t('noResults'), style: const TextStyle(color: Colors.white54))),
+          )
+        ];
+      } else {
+        body = _results.map((p) => tile(p)).toList();
+      }
+    } else {
+      body = [
+        header(S.t('cities')),
+        ..._saved.map((p) => tile(p,
+            trailing: _saved.length > 1
+                ? IconButton(
+                    tooltip: S.t('remove'),
+                    icon: const Icon(Icons.remove_circle_outline_rounded, color: Colors.white54),
+                    onPressed: () async {
+                      await widget.onRemove(p);
+                      if (mounted) setState(() => _saved.remove(p));
+                    },
+                  )
+                : null)),
+        header(S.t('addCity')),
+        ...presets.where((p) => !_saved.contains(p)).map((p) => tile(p)),
+      ];
+    }
+
     return Scaffold(
-      backgroundColor: const Color(0xFF0F1A2B),
+      backgroundColor: ink,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
+        backgroundColor: ink,
+        foregroundColor: Colors.white,
+        elevation: 0,
         title: TextField(
           controller: _ctrl,
           autofocus: true,
           onChanged: _onChanged,
-          style: const TextStyle(color: Colors.white),
+          textInputAction: TextInputAction.search,
+          style: const TextStyle(color: Colors.white, fontSize: 18),
+          cursorColor: Colors.white,
           decoration: InputDecoration(
             hintText: S.t('search'),
             border: InputBorder.none,
-            hintStyle: const TextStyle(color: Colors.white54),
+            hintStyle: const TextStyle(color: Colors.white38),
           ),
         ),
-        bottom: _loading
-            ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2))
-            : null,
-      ),
-      body: list.isEmpty && !_loading
-          ? Center(child: Text(S.t('noResults'), style: const TextStyle(color: Colors.white54)))
-          : ListView.builder(
-              itemCount: list.length,
-              itemBuilder: (_, i) {
-                final p = list[i];
-                return ListTile(
-                  leading: const Icon(Icons.location_city, color: Colors.white70),
-                  title: Text(p.name, style: const TextStyle(color: Colors.white)),
-                  subtitle: Text(p.subtitle, style: const TextStyle(color: Colors.white54)),
-                  onTap: () => Navigator.pop(context, p),
-                );
+        actions: [
+          if (_ctrl.text.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.close_rounded),
+              onPressed: () {
+                _ctrl.clear();
+                _onChanged('');
               },
             ),
+        ],
+        bottom: _loading
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2, color: Colors.white))
+            : null,
+      ),
+      body: ListView(children: body),
     );
   }
 }

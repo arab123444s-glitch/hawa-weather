@@ -1,121 +1,282 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
+import '../horizon/almanac.dart';
+import '../horizon/horizon_view.dart';
 import '../models/weather.dart';
 import '../services/background.dart';
 import '../services/storage.dart';
 import '../services/weather_api.dart';
-import '../utils/insights.dart';
 import '../utils/strings.dart';
 import '../utils/units.dart';
 import '../widgets/ad_banner.dart';
-import '../widgets/sections.dart';
-import '../widgets/sky_background.dart';
 import 'search_screen.dart';
 
+/// What main() pre-loads so the first frame already shows weather.
+class Boot {
+  final List<Place> cities;
+  final int selected;
+  final Map<String, Forecast> cached;
+  Boot(this.cities, this.selected, this.cached);
+}
+
+const kabul = Place(name: 'Kabul', region: 'Kabul', country: 'Afghanistan', lat: 34.5553, lon: 69.2075);
+
 class HomeScreen extends StatefulWidget {
+  final Boot boot;
   final Settings settings;
   final ValueChanged<Settings> onSettings;
-  const HomeScreen({super.key, required this.settings, required this.onSettings});
+  final ValueChanged<bool> onSkyDay;
+  const HomeScreen(
+      {super.key, required this.boot, required this.settings, required this.onSettings, required this.onSkyDay});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _api = WeatherApi();
   final _store = Storage();
-  static const _kabul = Place(name: 'Kabul', region: 'کابل', country: 'Afghanistan', lat: 34.5553, lon: 69.2075);
+  late final List<Place> _cities = widget.boot.cities.isEmpty ? [kabul] : [...widget.boot.cities];
+  late int _sel = widget.boot.selected.clamp(0, _cities.length - 1);
+  late final Map<String, Forecast> _fc = {...widget.boot.cached};
+  final Set<String> _loading = {};
+  final Map<String, String> _error = {};
+  final Set<String> _offline = {};
+  late final PageController _pages = PageController(initialPage: _sel);
+  Timer? _ticker;
 
-  List<Place> _cities = [];
-  int _sel = 0;
-  final Map<int, Forecast> _cache = {};
-  bool _loading = true;
-  String? _error;
+  Place get _place => _cities[_sel];
 
   @override
   void initState() {
     super.initState();
-    _init();
+    WidgetsBinding.instance.addObserver(this);
+    _notifySky();
+    // Show cached weather instantly, then refresh in the background.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load(_place));
+    _ticker = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {}); // keeps "updated x min ago" honest
+    });
   }
 
-  Future<void> _init() async {
-    _cities = await _store.loadCities();
-    if (_cities.isEmpty) _cities = [_kabul];
-    _sel = (await _store.loadSelected()).clamp(0, _cities.length - 1);
-    await _load();
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _ticker?.cancel();
+    _pages.dispose();
+    super.dispose();
   }
 
-  Future<void> _load() async {
-    final place = _cities[_sel];
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final f = _fc[_place.key];
+      if (f == null || DateTime.now().difference(f.fetchedAt) > const Duration(minutes: 30)) _load(_place);
+    }
+  }
+
+  void _notifySky() {
+    final f = _fc[_place.key];
+    widget.onSkyDay(f?.current.isDay ?? true);
+  }
+
+  Future<void> _load(Place place, {bool force = false}) async {
+    final k = place.key;
+    if (_loading.contains(k)) return;
+    final have = _fc[k];
+    if (!force && have != null && DateTime.now().difference(have.fetchedAt) < const Duration(minutes: 10)) return;
     setState(() {
-      _loading = true;
-      _error = null;
+      _loading.add(k);
+      _error.remove(k);
     });
     try {
       final f = await _api.fetch(place);
       if (!mounted) return;
-      setState(() => _cache[place.hashCode] = f);
-      Background.updateWidget(f);
+      setState(() {
+        _fc[k] = f;
+        _offline.remove(k);
+      });
+      _store.saveForecast(f);
+      if (place == _place) {
+        Background.updateWidget(f);
+        _notifySky();
+      }
     } catch (e) {
-      if (mounted) setState(() => _error = S.t('error'));
+      debugPrint('load failed: $e');
+      if (!mounted) return;
+      setState(() {
+        if (_fc[k] != null) {
+          _offline.add(k);
+        } else {
+          _error[k] = S.t('error');
+        }
+      });
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) setState(() => _loading.remove(k));
     }
   }
 
-  Future<void> _select(int i) async {
+  void _onPage(int i) {
+    HapticFeedback.selectionClick();
     setState(() => _sel = i);
     _store.saveSelected(i);
-    await _load();
+    _notifySky();
+    _load(_cities[i]);
+  }
+
+  void _goTo(int i) {
+    if (i == _sel) return;
+    _pages.animateToPage(i, duration: const Duration(milliseconds: 550), curve: Curves.easeInOutCubic);
   }
 
   Future<void> _addPlace(Place p) async {
     final idx = _cities.indexOf(p);
-    if (idx >= 0) return _select(idx);
+    if (idx >= 0) {
+      _goTo(idx);
+      return;
+    }
     setState(() => _cities.add(p));
     await _store.saveCities(_cities);
-    await _select(_cities.length - 1);
+    final cached = await _store.loadForecast(p);
+    if (cached != null && mounted) setState(() => _fc[p.key] = cached);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_pages.hasClients) _pages.jumpToPage(_cities.length - 1);
+    });
   }
 
-  Future<void> _removePlace(int i) async {
+  Future<void> _removePlace(Place p) async {
     if (_cities.length <= 1) return;
+    final i = _cities.indexOf(p);
+    if (i < 0) return;
+    final current = _place;
     setState(() {
       _cities.removeAt(i);
-      if (_sel >= _cities.length) _sel = _cities.length - 1;
+      _fc.remove(p.key);
+      final ni = _cities.indexOf(current);
+      _sel = ni >= 0 ? ni : (_sel >= _cities.length ? _cities.length - 1 : _sel);
     });
     await _store.saveCities(_cities);
-    await _select(_sel);
+    await _store.saveSelected(_sel);
+    _store.removeForecast(p);
+    if (_pages.hasClients) _pages.jumpToPage(_sel);
+    _load(_place);
   }
 
   Future<void> _search() async {
     final p = await Navigator.push<Place>(
       context,
-      MaterialPageRoute(builder: (_) => SearchScreen(api: _api)),
+      PageRouteBuilder(
+        transitionDuration: const Duration(milliseconds: 420),
+        reverseTransitionDuration: const Duration(milliseconds: 300),
+        pageBuilder: (_, __, ___) => SearchScreen(api: _api, saved: _cities, onRemove: _removePlace),
+        transitionsBuilder: (_, a, __, child) {
+          final c = CurvedAnimation(parent: a, curve: Curves.easeOutCubic);
+          return FadeTransition(
+            opacity: c,
+            child: SlideTransition(
+                position: Tween(begin: const Offset(0, 0.06), end: Offset.zero).animate(c), child: child),
+          );
+        },
+      ),
     );
     if (p != null) await _addPlace(p);
   }
 
   Future<void> _myLocation() async {
+    final m = ScaffoldMessenger.of(context);
+    void say(String t, {SnackBarAction? action}) {
+      m
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(t), action: action));
+    }
+
     try {
-      if (!await Geolocator.isLocationServiceEnabled()) throw 'off';
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        say(S.t('locOff'),
+            action: kIsWeb
+                ? null
+                : SnackBarAction(label: S.t('openSettings'), onPressed: () => Geolocator.openLocationSettings()));
+        return;
+      }
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
-      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) throw 'denied';
-      final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.low),
-      );
-      await _addPlace(Place(name: S.t('myLocation'), lat: pos.latitude, lon: pos.longitude));
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(S.t('locDenied'))));
+      if (perm == LocationPermission.deniedForever) {
+        say(S.t('locDeniedForever'),
+            action: kIsWeb
+                ? null
+                : SnackBarAction(label: S.t('openSettings'), onPressed: () => Geolocator.openAppSettings()));
+        return;
       }
+      if (perm == LocationPermission.denied) {
+        say(S.t('locDenied'));
+        return;
+      }
+      say(S.t('locating'));
+      Position? pos;
+      try {
+        pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(accuracy: LocationAccuracy.low, timeLimit: Duration(seconds: 15)),
+        );
+      } catch (_) {
+        if (!kIsWeb) pos = await Geolocator.getLastKnownPosition();
+      }
+      if (pos == null) {
+        say(S.t('error'));
+        return;
+      }
+      final name = await _api.reverseName(pos.latitude, pos.longitude) ?? '';
+      final place = Place(name: name, lat: pos.latitude, lon: pos.longitude, gps: true);
+      m.hideCurrentSnackBar();
+      // Replace an older GPS entry instead of piling them up.
+      final old = _cities.indexWhere((c) => c.gps);
+      if (old >= 0 && _cities[old] != place) {
+        setState(() => _cities[old] = place);
+        await _store.saveCities(_cities);
+        _goTo(old);
+        if (old == _sel) _load(place, force: true);
+      } else {
+        await _addPlace(place);
+      }
+    } catch (_) {
+      say(S.t('locDenied'));
     }
   }
 
-  void _openSettings() {
+  void _openAlmanac() {
+    final f = _fc[_place.key];
+    if (f == null) return;
+    HapticFeedback.lightImpact();
+    final pal = AlmanacPalette.of(f.current.isDay);
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF16233A),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black38,
+      builder: (_) => DraggableScrollableSheet(
+        initialChildSize: 0.82,
+        minChildSize: 0.4,
+        maxChildSize: 0.96,
+        expand: false,
+        builder: (_, sc) => ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          child: Almanac(f: f, pal: pal, controller: sc),
+        ),
+      ),
+    );
+  }
+
+  void _openSettings() {
+    final f = _fc[_place.key];
+    final pal = AlmanacPalette.of(f?.current.isDay ?? true);
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: pal.bg,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (ctx) {
         var s = widget.settings;
         return StatefulBuilder(builder: (ctx, set) {
@@ -124,24 +285,48 @@ class _HomeScreenState extends State<HomeScreen> {
             widget.onSettings(n);
           }
 
-          return SafeArea(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              ListTile(title: Text(S.t('settings'), style: const TextStyle(fontWeight: FontWeight.bold))),
+          final ts = TextStyle(color: pal.ink, fontSize: 15);
+          Widget langTile(String? code, String label) {
+            final on = s.language == code;
+            return ListTile(
+              dense: true,
+              title: Text(label, style: ts.copyWith(fontWeight: on ? FontWeight.w800 : FontWeight.w500)),
+              trailing: on ? Icon(Icons.check_rounded, color: pal.accent) : null,
+              onTap: () => upd(code == null ? s.copyWith(systemLanguage: true) : s.copyWith(language: code)),
+            );
+          }
+
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.7,
+            maxChildSize: 0.95,
+            builder: (_, sc) => ListView(controller: sc, padding: const EdgeInsets.fromLTRB(8, 12, 8, 24), children: [
+              Center(
+                child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(color: pal.rule, borderRadius: BorderRadius.circular(2))),
+              ),
+              ListTile(
+                title: Text(S.t('settings'),
+                    style: TextStyle(color: pal.ink, fontSize: 26, fontWeight: FontWeight.w800)),
+              ),
+              _sectionTitle(S.t('units'), pal),
               SwitchListTile(
-                title: Text(S.t('fahrenheit')),
+                title: Text(S.t('fahrenheit'), style: ts),
                 value: s.fahrenheit,
-                onChanged: (v) => upd(Settings(fahrenheit: v, mph: s.mph, english: s.english)),
+                onChanged: (v) => upd(s.copyWith(fahrenheit: v)),
               ),
               SwitchListTile(
-                title: Text(S.t('mph')),
+                title: Text(S.t('mph'), style: ts),
                 value: s.mph,
-                onChanged: (v) => upd(Settings(fahrenheit: s.fahrenheit, mph: v, english: s.english)),
+                onChanged: (v) => upd(s.copyWith(mph: v)),
               ),
-              SwitchListTile(
-                title: Text(S.t('english')),
-                value: s.english,
-                onChanged: (v) => upd(Settings(fahrenheit: s.fahrenheit, mph: s.mph, english: v)),
-              ),
+              _sectionTitle(S.t('language'), pal),
+              langTile(null, S.t('systemLang')),
+              for (final code in S.supported) langTile(code, S.names[code]!),
+              const SizedBox(height: 12),
+              Center(child: Text(S.t('source'), style: TextStyle(color: pal.soft, fontSize: 11))),
             ]),
           );
         });
@@ -149,119 +334,212 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _sectionTitle(String t, AlmanacPalette pal) => Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 18, 16, 4),
+        child: Text(t.toUpperCase(),
+            style: TextStyle(color: pal.soft, fontSize: 12, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+      );
+
+  String _status(Place p) {
+    final f = _fc[p.key];
+    if (f == null) return '';
+    if (_offline.contains(p.key)) return S.t('offline');
+    final mins = DateTime.now().difference(f.fetchedAt).inMinutes;
+    return mins < 1 ? S.t('justNow') : S.f('updatedAgo', {'m': Units.num0(mins)});
+  }
+
   @override
   Widget build(BuildContext context) {
-    final place = _cities.isEmpty ? _kabul : _cities[_sel];
-    final f = _cache[place.hashCode];
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    final top = MediaQuery.paddingOf(context).top;
+    final f = _fc[_place.key];
+
+    final pager = Stack(children: [
+      ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(dragDevices: {
+          PointerDeviceKind.touch,
+          PointerDeviceKind.mouse,
+          PointerDeviceKind.trackpad,
+          PointerDeviceKind.stylus,
+        }),
+        child: PageView.builder(
+          controller: _pages,
+          scrollDirection: Axis.vertical,
+          itemCount: _cities.length,
+          onPageChanged: _onPage,
+          itemBuilder: (_, i) => _cityPage(i, top, wide),
+        ),
+      ),
+      Positioned(top: 0, left: 0, right: 0, child: _topBar(top)),
+      if (_cities.length > 1)
+        PositionedDirectional(
+          end: 6,
+          top: 0,
+          bottom: 0,
+          child: Center(child: _rail()),
+        ),
+    ]);
+
     return Scaffold(
+      backgroundColor: const Color(0xFF14206A),
       bottomNavigationBar: const AdBanner(),
-      body: SkyBackground(
-        code: f?.current.code ?? 0,
-        isDay: f?.current.isDay ?? true,
-        child: SafeArea(
-          child: RefreshIndicator(
-            onRefresh: _load,
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 900),
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-                  children: [
-                    _topBar(),
-                    const SizedBox(height: 8),
-                    _cityChips(),
-                    if (f == null && _loading)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 160),
-                        child: Center(child: CircularProgressIndicator(color: Colors.white)),
-                      ),
-                    if (f == null && _error != null) _errorView(),
-                    if (f != null) ..._content(f),
-                  ],
+      body: wide && f != null
+          ? Row(children: [
+              Expanded(child: pager),
+              SizedBox(
+                width: 400,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 400),
+                  child: Almanac(
+                    key: ValueKey(f),
+                    f: f,
+                    pal: AlmanacPalette.of(f.current.isDay),
+                    showHandle: false,
+                  ),
                 ),
               ),
-            ),
-          ),
+            ])
+          : pager,
+    );
+  }
+
+  Widget _cityPage(int i, double top, bool wide) {
+    final p = _cities[i];
+    final f = _fc[p.key];
+    if (f != null) {
+      return HorizonView(
+        key: ValueKey('h${p.key}'),
+        f: f,
+        active: i == _sel,
+        padding: EdgeInsets.only(top: top + 78),
+        onOpenAlmanac: wide ? null : _openAlmanac,
+        showInsight: !wide,
+      );
+    }
+    final err = _error[p.key];
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF14206A), Color(0xFF2A5FEA), Color(0xFF13C6D8)],
+        ),
+      ),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: err == null
+              ? Column(mainAxisSize: MainAxisSize.min, children: [
+                  const SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)),
+                  const SizedBox(height: 16),
+                  Text(S.t('loading'), style: const TextStyle(color: Colors.white70)),
+                ])
+              : Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.cloud_off_rounded, color: Colors.white, size: 56),
+                  const SizedBox(height: 12),
+                  Text(err, style: const TextStyle(color: Colors.white, fontSize: 16), textAlign: TextAlign.center),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF14206A)),
+                    onPressed: () => _load(p, force: true),
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: Text(S.t('retry')),
+                  ),
+                ]),
         ),
       ),
     );
   }
 
-  Widget _topBar() => Row(children: [
-        Text(S.t('app'), style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w700)),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(S.t('tagline'),
-              style: const TextStyle(color: Colors.white70, fontSize: 12), overflow: TextOverflow.ellipsis),
-        ),
-        if (_loading)
-          const Padding(
-            padding: EdgeInsets.all(8),
-            child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
-          ),
-        IconButton(onPressed: _myLocation, icon: const Icon(Icons.my_location, color: Colors.white), tooltip: S.t('myLocation')),
-        IconButton(onPressed: _search, icon: const Icon(Icons.search, color: Colors.white), tooltip: S.t('search')),
-        IconButton(onPressed: _openSettings, icon: const Icon(Icons.tune, color: Colors.white), tooltip: S.t('settings')),
-      ]);
+  static const _tsh = [Shadow(color: Color(0x88000000), blurRadius: 10)];
 
-  Widget _cityChips() => SizedBox(
-        height: 40,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          itemCount: _cities.length,
-          separatorBuilder: (_, __) => const SizedBox(width: 8),
-          itemBuilder: (_, i) => GestureDetector(
-            onLongPress: () => _removePlace(i),
-            child: ChoiceChip(
-              label: Text(_cities[i].name),
-              selected: i == _sel,
-              onSelected: (_) => _select(i),
-              selectedColor: Colors.white,
-              backgroundColor: Colors.white24,
-              labelStyle: TextStyle(color: i == _sel ? Colors.black87 : Colors.white),
-              showCheckmark: false,
-              side: BorderSide.none,
+  Widget _topBar(double top) {
+    final p = _place;
+    final busy = _loading.contains(p.key);
+    return Padding(
+      padding: EdgeInsetsDirectional.fromSTEB(20, top + 10, 8, 0),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 350),
+            transitionBuilder: (c, a) => FadeTransition(
+              opacity: a,
+              child: SlideTransition(position: Tween(begin: const Offset(0, 0.3), end: Offset.zero).animate(a), child: c),
+            ),
+            child: Column(
+              key: ValueKey(p.key),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Image.asset('assets/brand/logo.png', width: 18, height: 18),
+                  const SizedBox(width: 6),
+                  Text(S.t('app').toUpperCase(),
+                      style: const TextStyle(
+                          color: Colors.white70, fontSize: 11, letterSpacing: 2.2, fontWeight: FontWeight.w800, shadows: _tsh)),
+                ]),
+                const SizedBox(height: 2),
+                Text(p.display,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800, height: 1.1, shadows: _tsh)),
+                GestureDetector(
+                  onTap: () => _load(p, force: true),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (busy)
+                      const Padding(
+                        padding: EdgeInsetsDirectional.only(end: 6),
+                        child: SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.6, color: Colors.white)),
+                      )
+                    else if (_offline.contains(p.key))
+                      const Padding(
+                        padding: EdgeInsetsDirectional.only(end: 4),
+                        child: Icon(Icons.cloud_off_rounded, size: 13, color: Colors.white70),
+                      ),
+                    Flexible(
+                      child: Text(_status(p),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white70, fontSize: 12, shadows: _tsh)),
+                    ),
+                  ]),
+                ),
+              ],
             ),
           ),
         ),
-      );
-
-  Widget _errorView() => Padding(
-        padding: const EdgeInsets.only(top: 140),
-        child: Column(children: [
-          const Icon(Icons.cloud_off, color: Colors.white, size: 56),
-          const SizedBox(height: 12),
-          Text(_error!, style: const TextStyle(color: Colors.white), textAlign: TextAlign.center),
-          const SizedBox(height: 12),
-          FilledButton(onPressed: _load, child: Text(S.t('retry'))),
-        ]),
-      );
-
-  List<Widget> _content(Forecast f) {
-    const gap = SizedBox(height: 14);
-    return [
-      CurrentHero(f),
-      AlertsBanner(Insights.alerts(f)),
-      gap,
-      SummaryCard(f),
-      gap,
-      NowcastCard(f),
-      gap,
-      HourlyCard(f),
-      gap,
-      DailyCard(f),
-      gap,
-      DetailsGrid(f),
-      gap,
-      ActivitiesCard(f),
-      gap,
-      Center(
-        child: Text(
-          '${S.t('updated')}: ${Units.hm(f.fetchedAt)}  ·  ${S.t('source')}',
-          style: const TextStyle(color: Colors.white60, fontSize: 11),
-          textAlign: TextAlign.center,
-        ),
-      ),
-    ];
+        _iconBtn(Icons.near_me_rounded, S.t('myLocation'), _myLocation),
+        _iconBtn(Icons.add_location_alt_rounded, S.t('addCity'), _search),
+        _iconBtn(Icons.tune_rounded, S.t('settings'), _openSettings),
+      ]),
+    );
   }
+
+  Widget _iconBtn(IconData i, String tip, VoidCallback onTap) => IconButton(
+        onPressed: onTap,
+        tooltip: tip,
+        icon: Icon(i, color: Colors.white, shadows: _tsh),
+      );
+
+  Widget _rail() => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: List.generate(_cities.length, (i) {
+          final on = i == _sel;
+          return GestureDetector(
+            onTap: () => _goTo(i),
+            child: Tooltip(
+              message: _cities[i].display,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 300),
+                margin: const EdgeInsets.symmetric(vertical: 4),
+                width: 6,
+                height: on ? 26 : 6,
+                decoration: BoxDecoration(
+                  color: on ? Colors.white : Colors.white54,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+            ),
+          );
+        }),
+      );
 }

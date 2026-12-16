@@ -21,30 +21,41 @@ class Wmo {
   static bool isHeavySnow(int c) => c == 75 || c == 86;
   static bool isFreezing(int c) => c == 56 || c == 57 || c == 66 || c == 67;
 
-  static String text(int c) {
-    final ps = !S.en;
+  static String key(int c) {
     switch (c) {
-      case 0: return ps ? 'صاف آسمان' : 'Clear sky';
-      case 1: return ps ? 'اکثراً صاف' : 'Mostly clear';
-      case 2: return ps ? 'نیمه ورېځ' : 'Partly cloudy';
-      case 3: return ps ? 'ورېځ' : 'Overcast';
-      case 45: case 48: return ps ? 'لړې' : 'Fog';
-      case 51: case 53: case 55: return ps ? 'نری باران' : 'Drizzle';
-      case 56: case 57: return ps ? 'کنګل نری باران' : 'Freezing drizzle';
-      case 61: return ps ? 'سپک باران' : 'Light rain';
-      case 63: return ps ? 'باران' : 'Rain';
-      case 65: return ps ? 'دروند باران' : 'Heavy rain';
-      case 66: case 67: return ps ? 'کنګل باران' : 'Freezing rain';
-      case 71: return ps ? 'سپکه واوره' : 'Light snow';
-      case 73: return ps ? 'واوره' : 'Snow';
-      case 75: return ps ? 'درنه واوره' : 'Heavy snow';
-      case 77: return ps ? 'ږلۍ' : 'Snow grains';
-      case 80: case 81: return ps ? 'لنډ باران' : 'Rain showers';
-      case 82: return ps ? 'سخت لنډ باران' : 'Violent showers';
-      case 85: case 86: return ps ? 'د واورې لنډې ورښتې' : 'Snow showers';
-      case 95: return ps ? 'تندر او برېښنا' : 'Thunderstorm';
-      case 96: case 99: return ps ? 'تندر له ږلۍ سره' : 'Thunderstorm with hail';
-      default: return ps ? 'نامعلوم' : 'Unknown';
+      case 0: return 'c0';
+      case 1: return 'c1';
+      case 2: return 'c2';
+      case 3: return 'c3';
+      case 45: case 48: return 'c45';
+      case 51: case 53: case 55: return 'c51';
+      case 56: case 57: return 'c56';
+      case 61: return 'c61';
+      case 63: return 'c63';
+      case 65: return 'c65';
+      case 66: case 67: return 'c66';
+      case 71: return 'c71';
+      case 73: return 'c73';
+      case 75: return 'c75';
+      case 77: return 'c77';
+      case 80: case 81: return 'c80';
+      case 82: return 'c82';
+      case 85: case 86: return 'c85';
+      case 95: return 'c95';
+      case 96: case 99: return 'c96';
+      default: return 'cX';
+    }
+  }
+
+  static String text(int c) => S.t(key(c));
+
+  /// 0..1 precipitation intensity hint from the code (used when mm is missing).
+  static double intensity(int c) {
+    switch (c) {
+      case 51: case 56: case 61: case 71: case 80: case 85: return 0.35;
+      case 53: case 63: case 73: case 81: case 77: return 0.6;
+      case 55: case 57: case 65: case 66: case 67: case 75: case 82: case 86: case 95: case 96: case 99: return 1.0;
+      default: return 0;
     }
   }
 

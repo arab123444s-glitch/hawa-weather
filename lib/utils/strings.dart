@@ -1,103 +1,101 @@
-/// Simple bilingual strings: Pashto (default, RTL) and English.
+import 'dart:ui' show Locale, PlatformDispatcher;
+
+import '../l10n/strings_ar.dart';
+import '../l10n/strings_de.dart';
+import '../l10n/strings_en.dart';
+import '../l10n/strings_es.dart';
+import '../l10n/strings_fa.dart';
+import '../l10n/strings_fr.dart';
+import '../l10n/strings_hi.dart';
+import '../l10n/strings_ps.dart';
+import '../l10n/strings_ru.dart';
+import '../l10n/strings_tr.dart';
+import '../l10n/strings_ur.dart';
+import '../l10n/strings_zh.dart';
+
+/// Map-based i18n for 12 languages. `S.lang` is the active language code.
 class S {
-  static bool en = false;
+  static String lang = 'en';
 
-  static String t(String key) => (en ? _en : _ps)[key] ?? key;
+  static const supported = ['ps', 'fa', 'en', 'ar', 'ur', 'tr', 'ru', 'es', 'fr', 'de', 'zh', 'hi'];
 
-  static const _ps = {
-    'app': 'هوا',
-    'tagline': 'د هوا حالات او اټکل',
-    'search': 'ښار ولټوئ...',
-    'myLocation': 'زما موقعیت',
-    'feels': 'داسې احساسیږي',
-    'high': 'لوړ',
-    'low': 'ټیټ',
-    'hourly': 'د ساعت په ساعت اټکل',
-    'daily': 'د ۱۰ ورځو اټکل',
-    'nowcast': 'راتلونکي ۲ ساعته',
-    'details': 'جزئیات',
-    'humidity': 'لندبل',
-    'wind': 'باد',
-    'gusts': 'تېز باد',
-    'uv': 'د لمر وړانګې (UV)',
-    'pressure': 'فشار',
-    'visibility': 'لید',
-    'sunrise': 'لمر ختل',
-    'sunset': 'لمر لوېدل',
-    'air': 'د هوا کیفیت',
-    'dust': 'ګرد او دوړې',
-    'activities': 'د فعالیتونو اټکل',
-    'farming': 'کرهنه',
-    'travel': 'سفر او سړکونه',
-    'outdoor': 'بهر کار او سپورت',
-    'good': 'ښه',
-    'fair': 'منځنی',
-    'bad': 'خراب',
-    'today': 'نن',
-    'now': 'اوس',
-    'updated': 'تازه شو',
-    'error': 'معلومات رانغلل. انټرنیټ وګورئ.',
-    'retry': 'بیا هڅه',
-    'settings': 'تنظیمات',
-    'fahrenheit': 'فارنهایټ (°F)',
-    'mph': 'میل په ساعت (mph)',
-    'english': 'English',
-    'source': 'معلومات: Open-Meteo (ECMWF، GFS، ICON)',
-    'cities': 'ښارونه',
-    'noResults': 'هیڅ ونه موندل شو',
-    'locDenied': 'د موقعیت اجازه ورنکړل شوه',
-    'remove': 'لرې کول',
-    'alerts': 'خبرداری',
+  /// Native names for the language picker.
+  static const names = {
+    'ps': 'پښتو',
+    'fa': 'دری',
+    'en': 'English',
+    'ar': 'العربية',
+    'ur': 'اردو',
+    'tr': 'Türkçe',
+    'ru': 'Русский',
+    'es': 'Español',
+    'fr': 'Français',
+    'de': 'Deutsch',
+    'zh': '简体中文',
+    'hi': 'हिन्दी',
   };
 
-  static const _en = {
-    'app': 'Hawa',
-    'tagline': 'Weather & forecast',
-    'search': 'Search a city...',
-    'myLocation': 'My location',
-    'feels': 'Feels like',
-    'high': 'H',
-    'low': 'L',
-    'hourly': 'Hourly forecast',
-    'daily': '10-day forecast',
-    'nowcast': 'Next 2 hours',
-    'details': 'Details',
-    'humidity': 'Humidity',
-    'wind': 'Wind',
-    'gusts': 'Gusts',
-    'uv': 'UV index',
-    'pressure': 'Pressure',
-    'visibility': 'Visibility',
-    'sunrise': 'Sunrise',
-    'sunset': 'Sunset',
-    'air': 'Air quality',
-    'dust': 'Dust',
-    'activities': 'Activity forecast',
-    'farming': 'Farming',
-    'travel': 'Travel & roads',
-    'outdoor': 'Outdoors & sport',
-    'good': 'Good',
-    'fair': 'Fair',
-    'bad': 'Poor',
-    'today': 'Today',
-    'now': 'Now',
-    'updated': 'Updated',
-    'error': 'Could not load data. Check your connection.',
-    'retry': 'Retry',
-    'settings': 'Settings',
-    'fahrenheit': 'Fahrenheit (°F)',
-    'mph': 'Miles per hour (mph)',
-    'english': 'English',
-    'source': 'Data: Open-Meteo (ECMWF, GFS, ICON)',
-    'cities': 'Cities',
-    'noResults': 'No results',
-    'locDenied': 'Location permission denied',
-    'remove': 'Remove',
-    'alerts': 'Alert',
+  static const Map<String, Map<String, String>> _all = {
+    'ps': psStrings,
+    'fa': faStrings,
+    'en': enStrings,
+    'ar': arStrings,
+    'ur': urStrings,
+    'tr': trStrings,
+    'ru': ruStrings,
+    'es': esStrings,
+    'fr': frStrings,
+    'de': deStrings,
+    'zh': zhStrings,
+    'hi': hiStrings,
   };
 
-  static const _daysPs = ['دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه', 'شنبه', 'یکشنبه'];
-  static const _daysEn = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  static bool get rtl => isRtl(lang);
+  static bool isRtl(String code) => code == 'ps' || code == 'fa' || code == 'ar' || code == 'ur';
 
-  static String weekday(DateTime d) => (en ? _daysEn : _daysPs)[d.weekday - 1];
+  /// Back-compat: true when the UI is English.
+  static bool get en => lang == 'en';
+
+  static Locale get locale => localeFor(lang);
+  static Locale localeFor(String code) {
+    switch (code) {
+      case 'fa':
+        return const Locale('fa', 'AF');
+      case 'zh':
+        return const Locale('zh', 'CN');
+      default:
+        return Locale(code);
+    }
+  }
+
+  static List<Locale> get locales => supported.map(localeFor).toList();
+
+  /// Language to use: the saved choice, else the device language, else English.
+  static String resolve(String? saved) {
+    if (saved != null && supported.contains(saved)) return saved;
+    try {
+      for (final l in PlatformDispatcher.instance.locales) {
+        final c = l.languageCode.toLowerCase();
+        if (supported.contains(c)) return c;
+        if (c == 'prs') return 'fa'; // Dari
+        if (c == 'pus' || c == 'pbt') return 'ps';
+      }
+    } catch (_) {}
+    return 'en';
+  }
+
+  static String t(String key) => _all[lang]?[key] ?? enStrings[key] ?? key;
+
+  /// Template with {x} placeholders.
+  static String f(String key, Map<String, Object> params) {
+    var s = t(key);
+    params.forEach((k, v) => s = s.replaceAll('{$k}', '$v'));
+    return s;
+  }
+
+  static List<String> _list(String key) => t(key).split(',');
+
+  static String weekday(DateTime d) => _list('weekdays')[d.weekday - 1];
+  static String weekdayLong(DateTime d) => _list('weekdaysLong')[d.weekday - 1];
+  static String direction(int i) => _list('dirs')[i % 8];
 }

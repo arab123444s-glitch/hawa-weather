@@ -21,7 +21,7 @@ struct Provider: TimelineProvider {
         let d = UserDefaults(suiteName: appGroup)
         return HawaEntry(
             date: Date(),
-            city: d?.string(forKey: "city") ?? "هوا",
+            city: d?.string(forKey: "city") ?? "Hawa",
             temp: d?.string(forKey: "temp") ?? "--°",
             cond: d?.string(forKey: "cond") ?? "",
             hilo: d?.string(forKey: "hilo") ?? "",
@@ -61,8 +61,8 @@ struct HawaWidget: Widget {
         StaticConfiguration(kind: "HawaWidget", provider: Provider()) { entry in
             HawaWidgetView(entry: entry)
         }
-        .configurationDisplayName("هوا")
-        .description("د هوا اوسنی حالت")
+        .configurationDisplayName("Hawa Weather")
+        .description("Current weather")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/weather.dart';
+import '../utils/strings.dart';
 
 /// Open-Meteo: free, no API key, blends ECMWF, GFS, ICON and national models.
 class WeatherApi {
@@ -12,21 +13,47 @@ class WeatherApi {
   WeatherApi([http.Client? client]) : _client = client ?? http.Client();
 
   Future<List<Place>> searchCities(String query) async {
-    if (query.trim().length < 2) return [];
+    final q = query.trim();
+    if (q.length < 2) return [];
+    // Open-Meteo geocoding supports these language codes; fall back to English.
+    final lang = S.lang == 'ps' ? 'en' : S.lang;
     final uri = Uri.https(_geoHost, '/v1/search', {
-      'name': query.trim(),
-      'count': '10',
-      'language': 'en',
+      'name': q,
+      'count': '12',
+      'language': lang,
       'format': 'json',
     });
     final res = await _client.get(uri).timeout(const Duration(seconds: 12));
     if (res.statusCode != 200) throw Exception('geo ${res.statusCode}');
-    final j = jsonDecode(res.body) as Map<String, dynamic>;
+    final j = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
     final list = (j['results'] as List?) ?? [];
-    return list.map((e) => Place.fromGeo(e as Map<String, dynamic>)).toList();
+    return list
+        .whereType<Map<String, dynamic>>()
+        .where((e) => e['latitude'] is num && e['longitude'] is num)
+        .map(Place.fromGeo)
+        .toList();
   }
 
-  Future<Forecast> fetch(Place p) async {
+  /// Best-effort place name for coordinates (free BigDataCloud client endpoint, no key).
+  Future<String?> reverseName(double lat, double lon) async {
+    try {
+      final uri = Uri.https('api.bigdatacloud.net', '/data/reverse-geocode-client', {
+        'latitude': '$lat',
+        'longitude': '$lon',
+        'localityLanguage': 'en',
+      });
+      final res = await _client.get(uri).timeout(const Duration(seconds: 8));
+      if (res.statusCode != 200) return null;
+      final j = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+      final n = (j['city'] ?? j['locality'] ?? j['principalSubdivision'] ?? '').toString().trim();
+      return n.isEmpty ? null : n;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Raw forecast + air-quality JSON (air may be null).
+  Future<(Map<String, dynamic>, Map<String, dynamic>?)> fetchRaw(Place p) async {
     final fUri = Uri.https(_forecastHost, '/v1/forecast', {
       'latitude': '${p.lat}',
       'longitude': '${p.lon}',
@@ -34,8 +61,9 @@ class WeatherApi {
           'precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,'
           'wind_direction_10m,wind_gusts_10m',
       'minutely_15': 'precipitation',
-      'hourly': 'temperature_2m,precipitation_probability,precipitation,weather_code,'
-          'wind_speed_10m,uv_index,visibility',
+      'hourly': 'temperature_2m,apparent_temperature,precipitation_probability,precipitation,'
+          'weather_code,wind_speed_10m,wind_direction_10m,uv_index,visibility,cloud_cover,'
+          'relative_humidity_2m,is_day',
       'daily': 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,'
           'precipitation_probability_max,sunrise,sunset,uv_index_max,wind_speed_10m_max',
       'timezone': 'auto',
@@ -48,20 +76,25 @@ class WeatherApi {
       'timezone': 'auto',
     });
 
-    final results = await Future.wait([
-      _client.get(fUri).timeout(const Duration(seconds: 15)),
-      _client.get(aUri).timeout(const Duration(seconds: 15)).then<http.Response?>((r) => r,
-          onError: (_) => null),
-    ]);
-    final fRes = results[0]!;
+    final airFuture = _client
+        .get(aUri)
+        .timeout(const Duration(seconds: 15))
+        .then<http.Response?>((r) => r, onError: (_) => null);
+    final fRes = await _client.get(fUri).timeout(const Duration(seconds: 15));
     if (fRes.statusCode != 200) throw Exception('forecast ${fRes.statusCode}');
-    AirQuality? air;
-    final aRes = results[1];
+    final fj = jsonDecode(utf8.decode(fRes.bodyBytes)) as Map<String, dynamic>;
+    Map<String, dynamic>? aj;
+    final aRes = await airFuture;
     if (aRes != null && aRes.statusCode == 200) {
       try {
-        air = AirQuality.fromJson(jsonDecode(aRes.body));
+        aj = jsonDecode(utf8.decode(aRes.bodyBytes)) as Map<String, dynamic>;
       } catch (_) {}
     }
-    return Forecast.fromJson(p, jsonDecode(fRes.body), air);
+    return (fj, aj);
+  }
+
+  Future<Forecast> fetch(Place p) async {
+    final (f, a) = await fetchRaw(p);
+    return Forecast.fromJson(p, f, a);
   }
 }
