@@ -41,7 +41,7 @@ jobs:
         with: { name: hawa-linux, path: build/linux/x64/release/bundle }
 
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
