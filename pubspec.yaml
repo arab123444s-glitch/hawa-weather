@@ -1,0 +1,29 @@
+name: hawa
+description: "هوا - د هوا حالات او اټکل. Open-source cross-platform weather app."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  http: ^1.2.2
+  geolocator: ^13.0.1
+  shared_preferences: ^2.3.2
+  intl: any
+  flutter_local_notifications: ^19.0.0
+  workmanager: any
+  home_widget: any
+  startapp_sdk: ^1.0.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
