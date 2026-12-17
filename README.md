@@ -86,3 +86,10 @@ lib/
 - **چټک پیل:** نوی Native splash (Android 12 هم)، وروستۍ هوا له cache څخه سمدستي ښکاري او بیا په شالید کې تازه کېږي، او د لوګو څخه د آسمان د خلاصېدو انیمیشن.
 - **نوی لوګو او نوم:** «Hawa Weather» په ټولو سیستمونو کې؛ نوی آیکون (باد + لمر) د Android adaptive، iOS، macOS، Windows او Web لپاره. سرچینه: `assets/brand/`.
 - آیکونونه او splash بیا جوړول: `dart run flutter_launcher_icons` او `dart run flutter_native_splash:create`.
+
+## د Android لاسلیک او نسخه (Signing & versionCode) — v4.0.1
+- هر APK اوس د یوې **دایمي release کیلي** (`hawa` alias, PKCS12) په واسطه لاسلیک کېږي، نو نوې نسخه پر زړې باندې **Update** کېږي (لومړی ځل د v4.0.1 څخه مخکې زوړ اپ یو ځل حذف کړئ).
+- کیلي په repo کې **نه** ده. GitHub Actions یې له دې secrets څخه جوړوي: `HAWA_KEYSTORE_B64_1..4` (د `.p12` base64، څلور ټوټې)، `HAWA_KEYSTORE_PASSWORD`، `HAWA_KEY_ALIAS`، `HAWA_KEY_PASSWORD`.
+- محلي جوړونه: `android/key.properties` (storeFile=hawa-release.p12, storeType=PKCS12, storePassword, keyAlias, keyPassword) او `android/app/hawa-release.p12` کېږدئ. که نه وي، release د debug کیلي سره جوړېږي.
+- **versionCode باید په هره نوې نسخه کې لوړ شي** — په `pubspec.yaml` کې د `+` وروسته شمېره (مثلاً `4.0.1+5` → `4.0.2+6`). Android ټیټ یا مساوي versionCode نه نصبوي.
+- English: every release must bump the build number after `+` in `pubspec.yaml` (versionCode must strictly increase), and must be signed with the same `hawa` key — losing the key means users must uninstall to update.

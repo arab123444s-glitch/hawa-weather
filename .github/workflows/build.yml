@@ -17,11 +17,30 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
+      # Restore the permanent release signing key from repository secrets
+      - name: Set up release signing key
+        env:
+          B1: ${{ secrets.HAWA_KEYSTORE_B64_1 }}
+          B2: ${{ secrets.HAWA_KEYSTORE_B64_2 }}
+          B3: ${{ secrets.HAWA_KEYSTORE_B64_3 }}
+          B4: ${{ secrets.HAWA_KEYSTORE_B64_4 }}
+          STORE_PW: ${{ secrets.HAWA_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.HAWA_KEY_ALIAS }}
+          KEY_PW: ${{ secrets.HAWA_KEY_PASSWORD }}
+        run: |
+          if [ -z "$B1" ]; then echo "::error::Signing secrets missing"; exit 1; fi
+          printf '%s%s%s%s' "$B1" "$B2" "$B3" "$B4" | tr -d ' \r\n' | base64 -d > android/app/hawa-release.p12
+          echo "f509c9493173d6a95f9f19d65249ccd7aff468f2c41528fdbd270cf961302469  android/app/hawa-release.p12" | sha256sum -c - || {
+            for c in "$B1" "$B2" "$B3" "$B4"; do printf '%s' "$c" | sha256sum | cut -c1-16; done; exit 1; }
+          printf 'storeFile=hawa-release.p12\nstoreType=PKCS12\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$STORE_PW" "$KEY_ALIAS" "$KEY_PW" > android/key.properties
+          keytool -list -keystore android/app/hawa-release.p12 -storetype PKCS12 -storepass "$STORE_PW" | grep -i -E 'hawa|SHA-256|fingerprint'
       - run: flutter pub get
       - run: flutter build apk --release --split-per-abi
       - run: flutter build appbundle --release
       # Extra APK with Start.io TEST ads, to check the ad integration works
+      # (signed with the same release key set up above)
       - run: |
+          test -f android/key.properties && test -f android/app/hawa-release.p12
           flutter build apk --release --target-platform android-arm64 --dart-define=STARTIO_TEST=true
           mv build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/hawa-test-ads-arm64.apk
       - uses: actions/upload-artifact@v4

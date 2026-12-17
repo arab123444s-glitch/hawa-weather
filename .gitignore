@@ -9,3 +9,10 @@ ios/Flutter/flutter_export_environment.sh
 **/ephemeral/
 *.iml
 .idea/
+# Release signing key - never commit
+android/key.properties
+key.properties
+*.p12
+*.jks
+*.keystore
+signing/
