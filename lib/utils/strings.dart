@@ -70,9 +70,11 @@ class S {
 
   static List<Locale> get locales => supported.map(localeFor).toList();
 
-  /// Language to use: the saved choice, else the device language, else English.
-  static String resolve(String? saved) {
+  /// Language to use: the manual choice, else the language of the country the
+  /// GPS put us in, else the device language, else English.
+  static String resolve(String? saved, [String? geo]) {
     if (saved != null && supported.contains(saved)) return saved;
+    if (geo != null && supported.contains(geo)) return geo;
     try {
       for (final l in PlatformDispatcher.instance.locales) {
         final c = l.languageCode.toLowerCase();
@@ -91,6 +93,42 @@ class S {
     var s = t(key);
     params.forEach((k, v) => s = s.replaceAll('{$k}', '$v'));
     return s;
+  }
+
+  /// App language for a country (ISO 3166-1 alpha-2), used for "Automatic (by location)".
+  static String forCountry(String? cc) {
+    switch ((cc ?? '').toUpperCase()) {
+      case 'AF':
+        return 'ps';
+      case 'IR':
+      case 'TJ':
+        return 'fa';
+      case 'PK':
+        return 'ur';
+      case 'IN':
+        return 'hi';
+      case 'SA': case 'AE': case 'EG': case 'IQ': case 'JO': case 'KW': case 'QA': case 'BH': case 'OM':
+      case 'YE': case 'SY': case 'LB': case 'PS': case 'LY': case 'TN': case 'DZ': case 'MA': case 'SD':
+      case 'MR': case 'SO': case 'DJ': case 'KM':
+        return 'ar';
+      case 'TR':
+        return 'tr';
+      case 'RU': case 'BY': case 'KZ': case 'KG':
+        return 'ru';
+      case 'ES': case 'MX': case 'AR': case 'CO': case 'PE': case 'VE': case 'CL': case 'EC': case 'GT':
+      case 'CU': case 'BO': case 'DO': case 'HN': case 'PY': case 'SV': case 'NI': case 'CR': case 'PA':
+      case 'UY': case 'GQ': case 'PR':
+        return 'es';
+      case 'FR': case 'BE': case 'MC': case 'LU': case 'SN': case 'CI': case 'ML': case 'BF': case 'NE':
+      case 'GN': case 'CD': case 'CG': case 'CM': case 'GA': case 'BJ': case 'TG': case 'MG': case 'HT':
+        return 'fr';
+      case 'DE': case 'AT': case 'CH': case 'LI':
+        return 'de';
+      case 'CN': case 'SG': case 'TW': case 'HK': case 'MO':
+        return 'zh';
+      default:
+        return 'en';
+    }
   }
 
   static List<String> _list(String key) => t(key).split(',');

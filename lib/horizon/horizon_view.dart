@@ -11,44 +11,44 @@ import '../utils/wmo.dart';
 import 'horizon_model.dart';
 import 'horizon_painter.dart';
 
-/// One city's landscape: drag through time under the lens, zoom 48 h ⇄ 10 days.
+/// One city's landscape: the land is the hourly temperature, the sky is the
+/// forecast. Drag sideways to move the lens to another hour.
 class HorizonView extends StatefulWidget {
   final Forecast f;
   final bool active;
-  final EdgeInsets padding; // space taken by overlays (top bar / bottom panel)
-  final ValueChanged<HourPoint>? onLensHour;
-  final VoidCallback? onOpenAlmanac;
-  final bool showInsight;
+
+  /// Where the readout starts (space above is used by the city name).
+  final double top;
+  final bool showDragHint;
+  final VoidCallback? onHintDone;
   const HorizonView({
     super.key,
     required this.f,
     this.active = true,
-    this.padding = EdgeInsets.zero,
-    this.onLensHour,
-    this.onOpenAlmanac,
-    this.showInsight = true,
+    this.top = 0,
+    this.showDragHint = false,
+    this.onHintDone,
   });
 
   @override
-  State<HorizonView> createState() => _HorizonViewState();
+  State<HorizonView> createState() => HorizonViewState();
 }
 
-class _HorizonViewState extends State<HorizonView> with TickerProviderStateMixin {
+class HorizonViewState extends State<HorizonView> with TickerProviderStateMixin {
   final _ctl = HorizonController();
   late final AnimationController _clock =
       AnimationController(vsync: this, duration: const Duration(seconds: 20))..repeat();
   late final AnimationController _fling = AnimationController.unbounded(vsync: this);
-  late final AnimationController _zoom = AnimationController(vsync: this, duration: const Duration(milliseconds: 650));
-  bool _days = false;
+  late final AnimationController _hand =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 1400))..repeat(reverse: true);
   double _width = 400;
-  double _zoomFrom = 56, _zoomTo = 56;
   int _lastTick = -999;
   double _lastFling = 0;
+  late bool _hint = widget.showDragHint;
 
   HorizonModel get m => HorizonModel.of(widget.f);
-  static const _lensFrac = 0.30;
-  double get _hoursPx => _width < 600 ? 52 : 64;
-  double get _daysPx => max(0.8, (_width * (1 - _lensFrac) - 28) / max(1, m.n - 1 - m.nowOffset));
+  static const _lensFrac = 0.22;
+  double get _hoursPx => _width < 600 ? 54 : 66;
 
   @override
   void initState() {
@@ -62,26 +62,23 @@ class _HorizonViewState extends State<HorizonView> with TickerProviderStateMixin
       _ctl.dragBy(v - _lastFling);
       _lastFling = v;
     });
-    _zoom.addListener(() {
-      final t = Curves.easeInOutCubic.transform(_zoom.value);
-      _ctl.setZoom(_zoomFrom + (_zoomTo - _zoomFrom) * t);
-    });
-    _clock.addStatusListener((_) {});
+    if (!widget.active) _clock.stop();
   }
 
   @override
-  void didUpdateWidget(covariant HorizonView old) {
-    super.didUpdateWidget(old);
+  void didUpdateWidget(covariant HorizonView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final old = oldWidget;
     if (old.f != widget.f) {
       final h = _ctl.lensHour;
       final wasNow = (h - HorizonModel.of(old.f).nowOffset).abs() < 0.5;
       _ctl.maxHour = (m.n - 1).toDouble();
-      if (_days) _ctl.setZoom(_daysPx);
       _ctl.setLensHour(wasNow ? m.nowOffset : h);
     }
     if (old.active != widget.active) {
       widget.active ? _clock.repeat() : _clock.stop();
     }
+    if (!widget.showDragHint && _hint) _hint = false;
   }
 
   @override
@@ -89,34 +86,36 @@ class _HorizonViewState extends State<HorizonView> with TickerProviderStateMixin
     _ctl.dispose();
     _clock.dispose();
     _fling.dispose();
-    _zoom.dispose();
+    _hand.dispose();
     super.dispose();
   }
 
   void _onMove() {
     final h = _ctl.lensHour;
-    final unit = _days ? 24 : 1;
-    final idx = ((h + (_days ? 0 : 0.5)) / unit).floor();
+    final idx = (h + 0.5).floor();
     if (idx != _lastTick) {
       if (_lastTick != -999) {
         final i = h.round().clamp(0, m.n - 1);
-        final midnight = m.midnights.contains(i);
-        midnight || _days ? HapticFeedback.mediumImpact() : HapticFeedback.selectionClick();
+        m.midnights.contains(i) ? HapticFeedback.mediumImpact() : HapticFeedback.selectionClick();
       }
       _lastTick = idx;
-      widget.onLensHour?.call(m.at(h.round()));
     }
+  }
+
+  void _hideHint() {
+    if (!_hint) return;
+    setState(() => _hint = false);
+    widget.onHintDone?.call();
   }
 
   double _sign(BuildContext context) => Directionality.of(context) == TextDirection.rtl ? 1 : -1;
 
   void _dragStart(DragStartDetails _) {
     _fling.stop();
+    _hideHint();
   }
 
-  void _dragUpdate(DragUpdateDetails d, BuildContext context) {
-    _ctl.dragBy(d.delta.dx * _sign(context));
-  }
+  void _dragUpdate(DragUpdateDetails d, BuildContext context) => _ctl.dragBy(d.delta.dx * _sign(context));
 
   void _dragEnd(DragEndDetails d, BuildContext context) {
     final v = d.velocity.pixelsPerSecond.dx * _sign(context);
@@ -126,43 +125,42 @@ class _HorizonViewState extends State<HorizonView> with TickerProviderStateMixin
     _fling.animateWith(FrictionSimulation(0.12, 0, v));
   }
 
-  void toggleZoom() {
-    _days = !_days;
-    _zoomFrom = _ctl.pxPerHour;
-    _zoomTo = _days ? _daysPx : _hoursPx;
-    if (_days) {
-      // keep the lens near "now" so the whole range is visible
-      _ctl.setLensHour(min(_ctl.lensHour, m.nowOffset + 0.0));
-    }
-    HapticFeedback.lightImpact();
-    _zoom.forward(from: 0);
-    setState(() {});
-  }
-
-  void backToNow() {
+  /// Glide the lens to an hour index (fractional allowed).
+  void showHour(double to) {
     _fling.stop();
     final from = _ctl.lensHour;
-    final to = m.nowOffset;
     final a = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
     a.addListener(() => _ctl.setLensHour(from + (to - from) * Curves.easeOutCubic.transform(a.value)));
     a.forward().whenComplete(a.dispose);
   }
 
+  void backToNow() => showHour(m.nowOffset);
+
+  /// Glide to 13:00 (or the closest hour) on the given calendar day.
+  void showDay(DateTime day) {
+    final target = DateTime(day.year, day.month, day.day, 13);
+    final h = m.hourOf(target).clamp(m.nowOffset, (m.n - 1).toDouble());
+    showHour(h);
+  }
+
   @override
   Widget build(BuildContext context) {
     final rtl = Directionality.of(context) == TextDirection.rtl;
+    final fmt = '${S.lang}${Units.h24}${Units.fahrenheit}';
     return LayoutBuilder(builder: (context, cons) {
       if ((cons.maxWidth - _width).abs() > 1) {
         _width = cons.maxWidth;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _ctl.setZoom(_days ? _daysPx : _hoursPx);
+          if (mounted) _ctl.setZoom(_hoursPx);
         });
       }
+      final size = Size(cons.maxWidth, cons.maxHeight);
+      final layout = HLayout.of(size, widget.top);
+      final lensX = size.width * _lensFrac;
       return Listener(
         onPointerSignal: (e) {
-          if (e is PointerScrollEvent) {
-            final d = e.scrollDelta.dx.abs() > e.scrollDelta.dy.abs() ? e.scrollDelta.dx : e.scrollDelta.dy;
-            _ctl.dragBy(d);
+          if (e is PointerScrollEvent && e.scrollDelta.dx.abs() > e.scrollDelta.dy.abs()) {
+            _ctl.dragBy(e.scrollDelta.dx);
           }
         },
         child: GestureDetector(
@@ -170,38 +168,53 @@ class _HorizonViewState extends State<HorizonView> with TickerProviderStateMixin
           onHorizontalDragStart: _dragStart,
           onHorizontalDragUpdate: (d) => _dragUpdate(d, context),
           onHorizontalDragEnd: (d) => _dragEnd(d, context),
-          onDoubleTap: toggleZoom,
           child: Stack(fit: StackFit.expand, children: [
             RepaintBoundary(
               child: CustomPaint(
-                painter: HorizonPainter(m, _ctl, lensFrac: _lensFrac, rtl: rtl, daysMode: _days),
+                painter: HorizonPainter(m, _ctl, layout, lensFrac: _lensFrac, rtl: rtl, fmt: fmt),
               ),
             ),
             RepaintBoundary(
               child: CustomPaint(
-                painter: WeatherFxPainter(m, _ctl, _clock, lensFrac: _lensFrac, rtl: rtl),
-              ),
-            ),
-            Positioned.fill(
-              child: Padding(
-                padding: widget.padding,
-                child: _Readout(m: m, ctl: _ctl, lensFrac: _lensFrac, days: _days),
+                painter: WeatherFxPainter(m, _ctl, _clock, layout, lensFrac: _lensFrac, rtl: rtl),
               ),
             ),
             PositionedDirectional(
-              start: 16,
-              end: 16,
-              bottom: widget.padding.bottom + 12,
-              child: _BottomPanel(
-                m: m,
-                ctl: _ctl,
-                days: _days,
-                onZoom: toggleZoom,
-                onNow: backToNow,
-                onAlmanac: widget.onOpenAlmanac,
-                showInsight: widget.showInsight,
+              start: lensX + 30,
+              end: 14,
+              top: layout.skyTop,
+              height: max(60, layout.readoutBottom - layout.skyTop),
+              child: _Readout(m: m, ctl: _ctl),
+            ),
+            // "Back to now" sits on the ground, above the hour labels.
+            Positioned(
+              left: 0,
+              right: 0,
+              top: layout.ridgeBottom - 18,
+              child: Center(
+                child: AnimatedBuilder(
+                  animation: _ctl,
+                  builder: (_, __) {
+                    final away = (_ctl.lensHour - m.nowOffset).abs() > 1.5;
+                    return AnimatedOpacity(
+                      opacity: away ? 1 : 0,
+                      duration: const Duration(milliseconds: 250),
+                      child: IgnorePointer(
+                        ignoring: !away,
+                        child: _Pill(icon: Icons.my_location_rounded, text: S.t('backToNow'), onTap: backToNow),
+                      ),
+                    );
+                  },
+                ),
               ),
             ),
+            if (_hint)
+              Positioned(
+                left: 16,
+                right: 16,
+                top: layout.ridgeTop - 10,
+                child: Center(child: _DragHint(hand: _hand, onDone: _hideHint)),
+              ),
           ]),
         ),
       );
@@ -209,21 +222,18 @@ class _HorizonViewState extends State<HorizonView> with TickerProviderStateMixin
   }
 }
 
-const _sh = [Shadow(color: Color(0x80000000), blurRadius: 12, offset: Offset(0, 2))];
+const _sh = [Shadow(color: Color(0xAA000000), blurRadius: 10, offset: Offset(0, 1)), Shadow(color: Color(0x66000000), blurRadius: 3)];
 
-/// Typographic readout that floats beside the lens.
+/// Time, temperature, condition and a few plain chips for the hour under the lens.
 class _Readout extends StatelessWidget {
   final HorizonModel m;
   final HorizonController ctl;
-  final double lensFrac;
-  final bool days;
-  const _Readout({required this.m, required this.ctl, required this.lensFrac, required this.days});
+  const _Readout({required this.m, required this.ctl});
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, cons) {
       final w = cons.maxWidth;
-      final big = (w * 0.23).clamp(64.0, 150.0);
       return AnimatedBuilder(
         animation: ctl,
         builder: (context, _) {
@@ -236,47 +246,62 @@ class _Readout extends StatelessWidget {
           final tempNow = atNow && fresh ? f.current.temp : m.lerpAt(m.temp, h);
           final feels = atNow && fresh ? f.current.feelsLike : m.lerpAt(m.feels, h);
           final code = atNow && fresh ? f.current.code : hp.code;
+          final isDay = atNow && fresh ? f.current.isDay : hp.isDay;
           final day = f.dayFor(hp.time);
           final when = atNow ? S.t('now') : '${Insights.dayName(hp.time, f)}  ${Units.hour(hp.time)}';
           final chips = <Widget>[
-            _chip(Icons.water_drop_rounded, Units.pct(hp.rainChance)),
-            _chip(Icons.air_rounded, Units.wind(atNow && fresh ? f.current.windSpeed : hp.wind)),
-            _chip(Icons.thermostat_rounded, '${S.t('feels')} ${Units.temp(feels)}'),
-            if (days && day != null)
-              _chip(Icons.unfold_more_rounded, '${Units.temp(day.max)} / ${Units.temp(day.min)}'),
+            _chip(Icons.water_drop_rounded, Units.pct(hp.rainChance), const Color(0xFF9FD8FF)),
+            _chip(Icons.air_rounded, Units.wind(atNow && fresh ? f.current.windSpeed : hp.wind), Colors.white),
+            _chip(Icons.thermostat_rounded, '${S.t('feels')} ${Units.temp(feels)}', const Color(0xFFFFD58A)),
+            if (day != null)
+              _chip(Icons.swap_vert_rounded, '${Units.temp(day.max)} / ${Units.temp(day.min)}', Colors.white),
           ];
-          return Padding(
-            padding: EdgeInsetsDirectional.only(start: w * lensFrac + 18, end: 44, top: 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(when,
-                    style: const TextStyle(
-                        color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700, letterSpacing: 0.4, shadows: _sh)),
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: AlignmentDirectional.centerStart.resolve(Directionality.of(context)),
+          return FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.topStart,
+            child: SizedBox(
+              width: w,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.32),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(when,
+                        style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+                  ),
+                  Directionality(
+                    textDirection: TextDirection.ltr,
                     child: Text(
                       Units.tempRaw(tempNow),
                       style: TextStyle(
                         color: Colors.white,
-                        fontSize: big,
-                        height: 1.0,
-                        fontWeight: FontWeight.w200,
-                        letterSpacing: -big * 0.04,
+                        fontSize: (w * 0.36).clamp(64.0, 120.0),
+                        height: 1.05,
+                        fontWeight: FontWeight.w300,
                         fontFeatures: const [FontFeature.tabularFigures()],
                         shadows: _sh,
                       ),
                     ),
                   ),
-                ),
-                Text(Wmo.text(code),
-                    style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600, shadows: _sh)),
-                const SizedBox(height: 10),
-                Wrap(spacing: 8, runSpacing: 6, children: chips),
-              ],
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Wmo.icon(code, day: isDay), color: Wmo.iconColor(code, day: isDay), size: 28, shadows: _sh),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(Wmo.text(code),
+                          maxLines: 2,
+                          style: const TextStyle(
+                              color: Colors.white, fontSize: 21, fontWeight: FontWeight.w700, shadows: _sh)),
+                    ),
+                  ]),
+                  const SizedBox(height: 10),
+                  Wrap(spacing: 8, runSpacing: 8, children: chips),
+                ],
+              ),
             ),
           );
         },
@@ -284,127 +309,63 @@ class _Readout extends StatelessWidget {
     });
   }
 
-  Widget _chip(IconData icon, String text) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+  Widget _chip(IconData icon, String text, Color iconColor) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.18),
+          color: Colors.black.withValues(alpha: 0.40),
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 14, color: Colors.white),
-          const SizedBox(width: 5),
-          Text(text, style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
+          Icon(icon, size: 18, color: iconColor),
+          const SizedBox(width: 6),
+          Text(text, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
         ]),
       );
 }
 
-class _BottomPanel extends StatelessWidget {
-  final HorizonModel m;
-  final HorizonController ctl;
-  final bool days;
-  final VoidCallback onZoom;
-  final VoidCallback onNow;
-  final VoidCallback? onAlmanac;
-  final bool showInsight;
-  const _BottomPanel({
-    required this.m,
-    required this.ctl,
-    required this.days,
-    required this.onZoom,
-    required this.onNow,
-    required this.onAlmanac,
-    required this.showInsight,
-  });
+/// First-run coach mark: a hand sliding sideways and one plain sentence.
+class _DragHint extends StatelessWidget {
+  final Animation<double> hand;
+  final VoidCallback onDone;
+  const _DragHint({required this.hand, required this.onDone});
 
   @override
-  Widget build(BuildContext context) {
-    return Column(mainAxisSize: MainAxisSize.min, children: [
-      Row(children: [
-        _Segmented(days: days, onTap: onZoom),
-        const Spacer(),
-        AnimatedBuilder(
-          animation: ctl,
-          builder: (_, __) {
-            final away = (ctl.lensHour - m.nowOffset).abs() > 1.5;
-            return AnimatedOpacity(
-              opacity: away ? 1 : 0,
-              duration: const Duration(milliseconds: 250),
-              child: IgnorePointer(
-                ignoring: !away,
-                child: _Pill(icon: Icons.my_location_rounded, text: S.t('backToNow'), onTap: onNow),
+  Widget build(BuildContext context) => Material(
+        color: const Color(0xEE0B1440),
+        borderRadius: BorderRadius.circular(22),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(22),
+          onTap: onDone,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              AnimatedBuilder(
+                animation: hand,
+                builder: (_, __) => Transform.translate(
+                  offset: Offset((Curves.easeInOut.transform(hand.value) - 0.5) * 22, 0),
+                  child: const Icon(Icons.swipe_rounded, color: Colors.white, size: 32),
+                ),
               ),
-            );
-          },
-        ),
-      ]),
-      if (showInsight) ...[
-        const SizedBox(height: 10),
-        GestureDetector(
-          onTap: onAlmanac,
-          onVerticalDragEnd: (d) {
-            if ((d.primaryVelocity ?? 0) < -150) onAlmanac?.call();
-          },
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.26),
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
-            ),
-            child: Row(children: [
-              const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 18),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(Insights.headline(m.f),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.35, fontWeight: FontWeight.w500)),
+              const SizedBox(width: 12),
+              Flexible(
+                child: Text(S.t('dragHint'),
+                    style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700, height: 1.3)),
               ),
-              const SizedBox(width: 6),
-              Semantics(
-                button: true,
-                label: S.t('almanac'),
-                child: const Icon(Icons.keyboard_arrow_up_rounded, color: Colors.white),
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: onDone,
+                style: TextButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: const Color(0xFF14206A),
+                  textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800, fontSize: 15),
+                ),
+                child: Text(S.t('gotIt')),
               ),
             ]),
           ),
         ),
-      ],
-    ]);
-  }
-}
-
-class _Segmented extends StatelessWidget {
-  final bool days;
-  final VoidCallback onTap;
-  const _Segmented({required this.days, required this.onTap});
-  @override
-  Widget build(BuildContext context) {
-    Widget seg(String t, bool on) => AnimatedContainer(
-          duration: const Duration(milliseconds: 250),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(
-            color: on ? Colors.white : Colors.transparent,
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: Text(t,
-              style: TextStyle(
-                  color: on ? const Color(0xFF14206A) : Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
-        );
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.22),
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [seg(S.t('zoomHours'), !days), seg(S.t('zoomDays'), days)]),
-      ),
-    );
-  }
+      );
 }
 
 class _Pill extends StatelessWidget {
@@ -416,15 +377,16 @@ class _Pill extends StatelessWidget {
   Widget build(BuildContext context) => Material(
         color: Colors.white,
         shape: const StadiumBorder(),
+        elevation: 3,
         child: InkWell(
           customBorder: const StadiumBorder(),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(icon, size: 16, color: const Color(0xFF14206A)),
+              Icon(icon, size: 18, color: const Color(0xFF14206A)),
               const SizedBox(width: 6),
-              Text(text, style: const TextStyle(color: Color(0xFF14206A), fontWeight: FontWeight.w700, fontSize: 13)),
+              Text(text, style: const TextStyle(color: Color(0xFF14206A), fontWeight: FontWeight.w800, fontSize: 15)),
             ]),
           ),
         ),

@@ -71,8 +71,8 @@ class HorizonModel {
 
     final temp = [for (final h in hrs) h.temp];
     final feels = [for (final h in hrs) h.feels];
-    var lo = [...temp, ...feels].reduce(min);
-    var hi = [...temp, ...feels].reduce(max);
+    var lo = temp.reduce(min);
+    var hi = temp.reduce(max);
     if (hi - lo < 8) {
       final mid = (hi + lo) / 2;
       lo = mid - 4;
@@ -250,6 +250,42 @@ class HorizonController extends ChangeNotifier {
   }
 }
 
+/// Vertical layout of a horizon, in pixels. Text zones never overlap:
+///   [0, skyTop)            city name / updated (drawn by the parent)
+///   [skyTop, ridgeTop-26)  readout (time, temperature, chips); sun & moon ride here
+///   [ridgeTop, ridgeBottom] the land (= temperature curve) with high/low flags
+///   [labelY, bottom)       hour labels, then day names
+class HLayout {
+  final double skyTop;
+  final double ridgeTop;
+  final double ridgeBottom;
+  final double labelY;
+  final double dayY;
+  const HLayout(this.skyTop, this.ridgeTop, this.ridgeBottom, this.labelY, this.dayY);
+
+  static const labelsHeight = 64.0;
+
+  factory HLayout.of(Size s, double skyTop) {
+    final dayY = s.height - 30;
+    final labelY = dayY - 30;
+    final ridgeBottom = labelY - 26;
+    final ridgeTop = ridgeBottom - (s.height * 0.16).clamp(80.0, 130.0);
+    return HLayout(skyTop, ridgeTop, ridgeBottom, labelY, dayY);
+  }
+
+  double get readoutBottom => ridgeTop - 28;
+
+  @override
+  bool operator ==(Object other) =>
+      other is HLayout &&
+      other.skyTop == skyTop &&
+      other.ridgeTop == ridgeTop &&
+      other.labelY == labelY &&
+      other.dayY == dayY;
+  @override
+  int get hashCode => Object.hash(skyTop, ridgeTop, labelY, dayY);
+}
+
 /// Screen geometry of the landscape.
 class HGeom {
   final Size size;
@@ -257,16 +293,17 @@ class HGeom {
   final double scroll;
   final double pxPerHour;
   final bool rtl;
-  HGeom(this.size, this.lensX, this.scroll, this.pxPerHour, this.rtl);
+  final HLayout l;
+  HGeom(this.size, this.lensX, this.scroll, this.pxPerHour, this.rtl, this.l);
 
   double get w => size.width;
   double get h => size.height;
-  double get ridgeTop => h * 0.41;
-  double get ridgeBottom => h * 0.69;
-  double get labelY => h * 0.725;
+  double get ridgeTop => l.ridgeTop;
+  double get ridgeBottom => l.ridgeBottom;
+  double get labelY => l.labelY;
   double get horizonY => ridgeTop;
-  double get cloudY => h * 0.30;
-  double get sunPeakY => h * 0.13;
+  double get cloudY => l.skyTop + (ridgeTop - l.skyTop) * 0.30;
+  double get sunPeakY => l.skyTop + 40;
 
   double x(double hour) {
     final lx = lensX + hour * pxPerHour - scroll;

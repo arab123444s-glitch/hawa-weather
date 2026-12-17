@@ -81,16 +81,16 @@ class _SearchScreenState extends State<SearchScreen> {
     final searching = _ctrl.text.trim().length >= 2;
     const ink = Color(0xFF0B1030);
     Widget tile(Place p, {Widget? trailing}) => ListTile(
-          leading: Icon(p.gps ? Icons.near_me_rounded : Icons.place_outlined, color: Colors.white70),
-          title: Text(p.display, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-          subtitle: p.subtitle.isEmpty ? null : Text(p.subtitle, style: const TextStyle(color: Colors.white54)),
+          leading: Icon(p.gps ? Icons.near_me_rounded : Icons.place_outlined, color: const Color(0xFFE6EBF7)),
+          title: Text(p.display, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+          subtitle: p.subtitle.isEmpty ? null : Text(p.subtitle, style: const TextStyle(color: Color(0xFFD0D8EE), fontSize: 15)),
           trailing: trailing,
           onTap: () => Navigator.pop(context, p),
         );
     Widget header(String t) => Padding(
           padding: const EdgeInsetsDirectional.fromSTEB(16, 20, 16, 6),
           child: Text(t.toUpperCase(),
-              style: const TextStyle(color: Colors.white54, fontSize: 12, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+              style: const TextStyle(color: Color(0xFFDCE3F5), fontSize: 15, fontWeight: FontWeight.w800)),
         );
 
     final List<Widget> body;
@@ -100,9 +100,9 @@ class _SearchScreenState extends State<SearchScreen> {
           Padding(
             padding: const EdgeInsets.all(32),
             child: Column(children: [
-              const Icon(Icons.wifi_off_rounded, color: Colors.white54, size: 40),
+              const Icon(Icons.wifi_off_rounded, color: Color(0xFFD0D8EE), size: 40),
               const SizedBox(height: 10),
-              Text(S.t('searchError'), style: const TextStyle(color: Colors.white70), textAlign: TextAlign.center),
+              Text(S.t('searchError'), style: const TextStyle(color: Color(0xFFE6EBF7)), textAlign: TextAlign.center),
               TextButton(onPressed: () => _onChanged(_ctrl.text), child: Text(S.t('retry'))),
             ]),
           )
@@ -111,7 +111,7 @@ class _SearchScreenState extends State<SearchScreen> {
         body = [
           Padding(
             padding: const EdgeInsets.all(32),
-            child: Center(child: Text(S.t('noResults'), style: const TextStyle(color: Colors.white54))),
+            child: Center(child: Text(S.t('noResults'), style: const TextStyle(color: Color(0xFFD0D8EE)))),
           )
         ];
       } else {
@@ -124,7 +124,7 @@ class _SearchScreenState extends State<SearchScreen> {
             trailing: _saved.length > 1
                 ? IconButton(
                     tooltip: S.t('remove'),
-                    icon: const Icon(Icons.remove_circle_outline_rounded, color: Colors.white54),
+                    icon: const Icon(Icons.remove_circle_outline_rounded, color: Color(0xFFD0D8EE)),
                     onPressed: () async {
                       await widget.onRemove(p);
                       if (mounted) setState(() => _saved.remove(p));
@@ -152,7 +152,7 @@ class _SearchScreenState extends State<SearchScreen> {
           decoration: InputDecoration(
             hintText: S.t('search'),
             border: InputBorder.none,
-            hintStyle: const TextStyle(color: Colors.white38),
+            hintStyle: const TextStyle(color: Color(0xFFB8C2DE)),
           ),
         ),
         actions: [

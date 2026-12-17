@@ -16,9 +16,9 @@ class AlmanacPalette {
   final Color accent;
   const AlmanacPalette(this.bg, this.ink, this.soft, this.rule, this.accent);
   static const day = AlmanacPalette(
-      Color(0xFFF5F1E8), Color(0xFF131833), Color(0xFF5A5F78), Color(0x22131833), Color(0xFF245CFF));
+      Color(0xFFF5F1E8), Color(0xFF131833), Color(0xFF474C63), Color(0x33131833), Color(0xFF1F4FE0));
   static const night = AlmanacPalette(
-      Color(0xFF0D1230), Color(0xFFF1EEE6), Color(0xFFA9AEC8), Color(0x26F1EEE6), Color(0xFF8FB4FF));
+      Color(0xFF0D1230), Color(0xFFF7F5F0), Color(0xFFC9CDE2), Color(0x33F1EEE6), Color(0xFF8FB4FF));
   static AlmanacPalette of(bool isDay) => isDay ? day : night;
 }
 
@@ -38,44 +38,90 @@ class Almanac extends StatelessWidget {
     final alerts = Insights.alerts(f);
     String date;
     try {
-      date = DateFormat.MMMMd(S.lang).format(now);
+      date = Units.latin(DateFormat.MMMMd(S.lang).format(now));
     } catch (_) {
       date = '${now.day}/${now.month}';
     }
     final h0 = f.hours.first;
-    final rule = Divider(color: pal.rule, height: 1, thickness: 1);
 
-    final statements = <Widget>[
-      _Statement(pal, S.t('feels'), Units.temp(c.feelsLike), Wmo.text(c.code),
+    final cards = <Widget>[
+      _Card(pal, Icons.thermostat_rounded, S.t('feels'), Units.temp(c.feelsLike), Wmo.text(c.code),
           _Glyph(pal, (cv, s) => _thermo(cv, s, c.feelsLike, pal))),
-      _Statement(
-          pal,
-          S.t('wind'),
-          Units.wind(c.windSpeed),
-          '${S.f('windFrom', {'d': Insights.windDir(c.windDir)})} · ${S.t('gusts')} ${Units.wind(c.windGusts)}',
+      _Card(pal, Icons.air_rounded, S.t('wind'), Units.wind(c.windSpeed),
+          '${S.f('windFrom', {'d': Insights.windDir(c.windDir)})}\n${S.t('gusts')} ${Units.wind(c.windGusts)}',
           _Compass(pal: pal, deg: c.windDir.toDouble(), speed: c.windSpeed)),
-      _Statement(pal, S.t('humidity'), Units.pct(c.humidity), null,
+      _Card(pal, Icons.water_drop_rounded, S.t('humidity'), Units.pct(c.humidity), null,
           _Glyph(pal, (cv, s) => _drop(cv, s, c.humidity / 100, pal))),
-      _Statement(pal, S.t('uv'), Units.num0(d.uvMax), Insights.uvLabel(d.uvMax),
+      _Card(pal, Icons.wb_sunny_rounded, S.t('uv'), Units.num0(d.uvMax), Insights.uvLabel(d.uvMax),
           _Gauge(pal: pal, value: (d.uvMax / 11).clamp(0, 1), colors: const [Color(0xFF4CAF50), Color(0xFFFFD54F), Color(0xFFFF7043), Color(0xFFAB47BC)])),
+      _Card(pal, Icons.speed_rounded, S.t('pressure'), Units.hPa(c.pressure), null,
+          _Gauge(pal: pal, value: ((c.pressure - 970) / 70).clamp(0, 1), colors: [pal.soft, pal.accent])),
+      _Card(pal, Icons.visibility_rounded, S.t('visibility'), Units.visibility(h0.visibility), null,
+          _Glyph(pal, (cv, s) => _eye(cv, s, (h0.visibility / 20000).clamp(0, 1), pal))),
       if (f.air != null)
-        _Statement(
+        _Card(
             pal,
+            Icons.masks_rounded,
             S.t('air'),
             Units.ltr('AQI ${f.air!.aqi}'),
-            '${Insights.aqiLabel(f.air!.aqi)} · ${Units.ltr('PM2.5 ${f.air!.pm25.round()}')} · ${S.t('dust')} ${Units.ltr('${f.air!.dust.round()} µg/m³')}',
+            '${Insights.aqiLabel(f.air!.aqi)}\n${S.t('dust')} ${Units.ltr('${f.air!.dust.round()} µg/m³')}',
             _Gauge(pal: pal, value: (f.air!.aqi / 300).clamp(0, 1), colors: const [Color(0xFF4CAF50), Color(0xFFFFD54F), Color(0xFFFF9800), Color(0xFFF44336), Color(0xFF9C27B0)])),
-      _Statement(pal, S.t('pressure'), Units.hPa(c.pressure), null,
-          _Gauge(pal: pal, value: ((c.pressure - 970) / 70).clamp(0, 1), colors: [pal.soft, pal.accent])),
-      _Statement(pal, S.t('visibility'), Units.visibility(h0.visibility), null,
-          _Glyph(pal, (cv, s) => _eye(cv, s, (h0.visibility / 20000).clamp(0, 1), pal))),
-      _Statement(
+      _Card(
           pal,
+          Icons.wb_twilight_rounded,
           S.t('daylight'),
-          '${Units.hm(d.sunrise)} – ${Units.hm(d.sunset)}',
           S.f('daylightVal', {'h': Units.num0(d.daylight.inHours), 'm': Units.num0(d.daylight.inMinutes % 60)}),
-          _Glyph(pal, (cv, s) => _sunPath(cv, s, d, now, pal))),
+          '${S.t('sunrise')}: ${Units.hm(d.sunrise)}\n${S.t('sunset')}: ${Units.hm(d.sunset)}',
+          _Glyph(pal, (cv, s) => _sunPath(cv, s, d, now, pal)),
+          smallValue: true),
     ];
+
+    // Two cards per row.
+    final grid = <Widget>[];
+    for (int i = 0; i < cards.length; i += 2) {
+      grid.add(Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: IntrinsicHeight(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Expanded(child: cards[i]),
+            const SizedBox(width: 10),
+            Expanded(child: i + 1 < cards.length ? cards[i + 1] : const SizedBox()),
+          ]),
+        ),
+      ));
+    }
+
+    final activities = Insights.activities(f).map((a) {
+      final color = a.rating == Rating.good
+          ? const Color(0xFF1E8E4E)
+          : a.rating == Rating.fair
+              ? const Color(0xFFB07800)
+              : const Color(0xFFD32F2F);
+      final icon = a.rating == Rating.good
+          ? Icons.check_circle_rounded
+          : a.rating == Rating.fair
+              ? Icons.remove_circle_rounded
+              : Icons.cancel_rounded;
+      final label = S.t(a.rating == Rating.good ? 'good' : a.rating == Rating.fair ? 'fair' : 'bad');
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(children: [
+          Icon(a.icon, color: pal.ink, size: 30),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(a.title, style: TextStyle(color: pal.ink, fontWeight: FontWeight.w800, fontSize: 17)),
+              Text(a.reason, style: TextStyle(color: pal.soft, fontSize: 15, height: 1.3)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          Column(children: [
+            Icon(icon, color: color, size: 28),
+            Text(label, style: TextStyle(color: color, fontWeight: FontWeight.w900, fontSize: 14)),
+          ]),
+        ]),
+      );
+    }).toList();
 
     return Material(
       color: pal.bg,
@@ -83,90 +129,131 @@ class Almanac extends StatelessWidget {
         style: TextStyle(color: pal.ink),
         child: ListView(
           controller: controller,
-          padding: const EdgeInsets.fromLTRB(24, 10, 24, 32),
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 32),
           children: [
             if (showHandle)
               Center(
                 child: Container(
-                  width: 40,
-                  height: 4,
+                  width: 44,
+                  height: 5,
                   margin: const EdgeInsets.only(bottom: 14),
-                  decoration: BoxDecoration(color: pal.rule, borderRadius: BorderRadius.circular(2)),
+                  decoration: BoxDecoration(color: pal.soft, borderRadius: BorderRadius.circular(3)),
                 ),
               ),
-            Text('${S.t('almanac').toUpperCase()}  ·  ${S.weekdayLong(now)} $date',
-                style: TextStyle(color: pal.soft, fontSize: 12, letterSpacing: 1.6, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 6),
-            Text(f.place.display, style: TextStyle(color: pal.ink, fontSize: 30, fontWeight: FontWeight.w800, height: 1.1)),
-            const SizedBox(height: 14),
+            Text('${S.t('almanac')}  ·  ${S.weekdayLong(now)} $date',
+                style: TextStyle(color: pal.soft, fontSize: 14, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text(f.place.display, style: TextStyle(color: pal.ink, fontSize: 28, fontWeight: FontWeight.w800, height: 1.1)),
+            const SizedBox(height: 10),
             Text(Insights.summary(f),
-                style: TextStyle(color: pal.ink, fontSize: 21, height: 1.45, fontWeight: FontWeight.w400)),
+                style: TextStyle(color: pal.ink, fontSize: 18, height: 1.45, fontWeight: FontWeight.w500)),
             if (alerts.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              ...alerts.map((a) => Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
+              const SizedBox(height: 12),
+              ...alerts.map((a) => Container(
+                    margin: const EdgeInsets.symmetric(vertical: 4),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                        color: const Color(0x22E53935), borderRadius: BorderRadius.circular(14)),
                     child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Icon(a.icon, color: const Color(0xFFE53935), size: 20),
+                      Icon(a.icon, color: const Color(0xFFD32F2F), size: 24),
                       const SizedBox(width: 10),
                       Expanded(
                           child: Text(a.text,
-                              style: const TextStyle(color: Color(0xFFE53935), fontWeight: FontWeight.w700, fontSize: 15))),
+                              style: const TextStyle(color: Color(0xFFD32F2F), fontWeight: FontWeight.w800, fontSize: 16))),
                     ]),
                   )),
             ],
+            const SizedBox(height: 16),
+            _Kicker(pal, S.t('activities')),
+            ...activities,
             if (f.nowcast.isNotEmpty) ...[
-              const SizedBox(height: 20),
+              const SizedBox(height: 14),
               _Kicker(pal, S.t('nowcast')),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               Text(Insights.nowcastText(f), style: TextStyle(color: pal.ink, fontSize: 16, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 10),
-              SizedBox(height: 46, child: CustomPaint(painter: _RibbonPainter(f.nowcast, pal), size: Size.infinite)),
+              const SizedBox(height: 8),
+              SizedBox(height: 40, child: CustomPaint(painter: _RibbonPainter(f.nowcast, pal), size: Size.infinite)),
               const SizedBox(height: 4),
               Directionality(
                 textDirection: TextDirection.ltr,
                 child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                  Text(S.t('now'), style: TextStyle(color: pal.soft, fontSize: 11)),
-                  Text('+1h', style: TextStyle(color: pal.soft, fontSize: 11)),
-                  Text('+2h', style: TextStyle(color: pal.soft, fontSize: 11)),
+                  Text(S.t('now'), style: TextStyle(color: pal.soft, fontSize: 13, fontWeight: FontWeight.w600)),
+                  Text('+1h', style: TextStyle(color: pal.soft, fontSize: 13, fontWeight: FontWeight.w600)),
+                  Text('+2h', style: TextStyle(color: pal.soft, fontSize: 13, fontWeight: FontWeight.w600)),
                 ]),
               ),
             ],
-            const SizedBox(height: 18),
-            rule,
-            for (final s in statements) ...[s, rule],
-            const SizedBox(height: 22),
-            _Kicker(pal, S.t('activities')),
-            const SizedBox(height: 4),
-            ...Insights.activities(f).map((a) {
-              final color = a.rating == Rating.good
-                  ? const Color(0xFF2E9E5B)
-                  : a.rating == Rating.fair
-                      ? const Color(0xFFE0A400)
-                      : const Color(0xFFE53935);
-              final label = S.t(a.rating == Rating.good ? 'good' : a.rating == Rating.fair ? 'fair' : 'bad');
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 9),
-                child: Row(children: [
-                  Icon(a.icon, color: pal.ink, size: 24),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(a.title, style: TextStyle(color: pal.ink, fontWeight: FontWeight.w700, fontSize: 15)),
-                      Text(a.reason, style: TextStyle(color: pal.soft, fontSize: 13)),
-                    ]),
-                  ),
-                  Text(label, style: TextStyle(color: color, fontWeight: FontWeight.w900, fontSize: 16)),
-                ]),
-              );
-            }),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
+            ...grid,
+            const SizedBox(height: 12),
             Text(
               '${S.t('updated')}: ${Units.hm(f.fetchedAt)}  ·  ${S.t('source')}',
-              style: TextStyle(color: pal.soft, fontSize: 11),
+              style: TextStyle(color: pal.soft, fontSize: 13),
               textAlign: TextAlign.center,
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A compact card for the two-column grid: icon + label, big value, short note, small instrument.
+class _Card extends StatelessWidget {
+  final AlmanacPalette pal;
+  final IconData icon;
+  final String label;
+  final String value;
+  final String? phrase;
+  final Widget glyph;
+  final bool smallValue;
+  const _Card(this.pal, this.icon, this.label, this.value, this.phrase, this.glyph, {this.smallValue = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: '$label $value ${phrase ?? ''}',
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+        decoration: BoxDecoration(
+          color: pal.ink.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: pal.rule),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(icon, size: 18, color: pal.soft),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: pal.soft, fontSize: 14, fontWeight: FontWeight.w700)),
+            ),
+          ]),
+          const SizedBox(height: 6),
+          Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(value,
+                    style: TextStyle(
+                        color: pal.ink,
+                        fontSize: smallValue ? 19 : 25,
+                        fontWeight: FontWeight.w700,
+                        height: 1.15,
+                        fontFeatures: const [FontFeature.tabularFigures()])),
+              ),
+            ),
+            const SizedBox(width: 6),
+            SizedBox(width: 40, height: 40, child: glyph),
+          ]),
+          if (phrase != null && phrase!.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(phrase!, style: TextStyle(color: pal.soft, fontSize: 14, height: 1.3, fontWeight: FontWeight.w500)),
+          ],
+        ]),
       ),
     );
   }
@@ -177,47 +264,8 @@ class _Kicker extends StatelessWidget {
   final String text;
   const _Kicker(this.pal, this.text);
   @override
-  Widget build(BuildContext context) => Text(text.toUpperCase(),
-      style: TextStyle(color: pal.soft, fontSize: 12, letterSpacing: 1.4, fontWeight: FontWeight.w700));
-}
-
-/// One line of the almanac: label, big value, phrase — and an instrument glyph.
-class _Statement extends StatelessWidget {
-  final AlmanacPalette pal;
-  final String label;
-  final String value;
-  final String? phrase;
-  final Widget glyph;
-  const _Statement(this.pal, this.label, this.value, this.phrase, this.glyph);
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      label: '$label $value ${phrase ?? ''}',
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        child: Row(children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(label, style: TextStyle(color: pal.soft, fontSize: 13, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 2),
-              Text(value,
-                  style: TextStyle(
-                      color: pal.ink,
-                      fontSize: 30,
-                      fontWeight: FontWeight.w300,
-                      height: 1.15,
-                      fontFeatures: const [FontFeature.tabularFigures()])),
-              if (phrase != null && phrase!.isNotEmpty)
-                Text(phrase!, style: TextStyle(color: pal.soft, fontSize: 13, height: 1.35)),
-            ]),
-          ),
-          const SizedBox(width: 12),
-          SizedBox(width: 62, height: 62, child: glyph),
-        ]),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      Text(text, style: TextStyle(color: pal.ink, fontSize: 19, fontWeight: FontWeight.w800));
 }
 
 typedef _Draw = void Function(Canvas c, Size s);

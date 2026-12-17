@@ -6,15 +6,25 @@ class Settings {
   final bool fahrenheit;
   final bool mph;
 
-  /// Language code chosen in settings, or null to follow the device.
+  /// Language code chosen by hand in settings, or null for "Automatic (by location)".
   final String? language;
-  const Settings({this.fahrenheit = false, this.mph = false, this.language});
 
-  Settings copyWith({bool? fahrenheit, bool? mph, String? language, bool systemLanguage = false}) =>
+  /// Language picked from the GPS country (used only while [language] is null).
+  final String? geoLanguage;
+
+  /// 24-hour clock; false (default) = 12-hour clock.
+  final bool h24;
+
+  const Settings({this.fahrenheit = false, this.mph = false, this.language, this.geoLanguage, this.h24 = false});
+
+  Settings copyWith(
+          {bool? fahrenheit, bool? mph, String? language, bool systemLanguage = false, String? geoLanguage, bool? h24}) =>
       Settings(
         fahrenheit: fahrenheit ?? this.fahrenheit,
         mph: mph ?? this.mph,
         language: systemLanguage ? null : (language ?? this.language),
+        geoLanguage: geoLanguage ?? this.geoLanguage,
+        h24: h24 ?? this.h24,
       );
 }
 
@@ -27,6 +37,9 @@ class Storage {
   static const _kEn = 'english'; // v1/v2 setting, migrated to _kLang
   static const _kLang = 'language';
   static const _kCache = 'fc:';
+  static const _kGeoLang = 'geoLanguage';
+  static const _kH24 = 'h24';
+  static const _kHint = 'hintDrag';
 
   Future<SharedPreferences> get _p => SharedPreferences.getInstance();
 
@@ -54,6 +67,8 @@ class Storage {
       fahrenheit: p.getBool(_kF) ?? false,
       mph: p.getBool(_kMph) ?? false,
       language: (lang == null || lang.isEmpty) ? null : lang,
+      geoLanguage: p.getString(_kGeoLang),
+      h24: p.getBool(_kH24) ?? false,
     );
   }
 
@@ -62,12 +77,18 @@ class Storage {
     await p.setBool(_kF, s.fahrenheit);
     await p.setBool(_kMph, s.mph);
     await p.remove(_kEn);
+    await p.setBool(_kH24, s.h24);
+    if (s.geoLanguage != null) await p.setString(_kGeoLang, s.geoLanguage!);
     if (s.language == null) {
       await p.remove(_kLang);
     } else {
       await p.setString(_kLang, s.language!);
     }
   }
+
+  /// Whether the first-run "drag the graph" hint was already shown.
+  Future<bool> hintSeen() async => (await _p).getBool(_kHint) ?? false;
+  Future<void> setHintSeen() async => (await _p).setBool(_kHint, true);
 
   // ---- forecast cache (instant start, offline) ----
 

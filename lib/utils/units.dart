@@ -1,14 +1,45 @@
-/// Unit formatting. Every number+unit is wrapped in a Unicode LTR isolate
-/// (U+2066 … U+2069) so "-3°" never turns into "3°-" inside RTL text.
+import 'strings.dart';
+
+/// Unit and time formatting.
+///
+/// * Every number+unit is wrapped in a Unicode LTR isolate (U+2066 … U+2069)
+///   so "-3°" never turns into "3°-" inside RTL text.
+/// * The whole app uses Latin digits (0-9) in every language.
+/// * Times follow the 12-hour (default) or 24-hour setting.
 class Units {
   static bool fahrenheit = false;
   static bool mph = false;
+
+  /// false = 12-hour clock (default, e.g. "3:05 PM"), true = 24-hour ("15:05").
+  static bool h24 = false;
 
   static const _lri = '\u2066';
   static const _pdi = '\u2069';
 
   /// Wrap a fragment so it always reads left-to-right, even inside RTL text.
   static String ltr(String s) => '$_lri$s$_pdi';
+
+  /// Replace Persian/Arabic-Indic/Devanagari digits with Latin 0-9.
+  static String latin(String s) {
+    if (s.isEmpty) return s;
+    final out = StringBuffer();
+    for (final r in s.runes) {
+      if (r >= 0x06F0 && r <= 0x06F9) {
+        out.writeCharCode(0x30 + r - 0x06F0);
+      } else if (r >= 0x0660 && r <= 0x0669) {
+        out.writeCharCode(0x30 + r - 0x0660);
+      } else if (r >= 0x0966 && r <= 0x096F) {
+        out.writeCharCode(0x30 + r - 0x0966);
+      } else if (r == 0x066B) {
+        out.write('.');
+      } else if (r == 0x066A) {
+        out.write('%');
+      } else {
+        out.writeCharCode(r);
+      }
+    }
+    return out.toString();
+  }
 
   static double tempValue(double c) => fahrenheit ? c * 9 / 5 + 32 : c;
 
@@ -33,8 +64,44 @@ class Units {
   static String mm(double v) => ltr('${v < 10 ? v.toStringAsFixed(1) : v.round()} mm');
   static String num0(num v) => ltr('${v.round()}');
 
-  static String hmRaw(DateTime t) =>
-      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-  static String hm(DateTime t) => ltr(hmRaw(t));
-  static String hour(DateTime t) => ltr('${t.hour.toString().padLeft(2, '0')}:00');
+  // ---- time ----
+
+  static String _two(int v) => v.toString().padLeft(2, '0');
+
+  /// Localized AM/PM marker.
+  static String marker(DateTime t) => S.t(t.hour < 12 ? 'am' : 'pm');
+
+  static int _h12(int h) => h % 12 == 0 ? 12 : h % 12;
+
+  /// Joins the number part and the AM/PM marker in the order each language reads it.
+  static String _withMarker(String number, DateTime t) {
+    final m = marker(t);
+    if (S.lang == 'zh') return '$m${ltr(number)}';
+    return '${ltr(number)} $m';
+  }
+
+  /// Hour and minute: "3:05 PM" / "15:05". Safe inside RTL text.
+  static String hm(DateTime t) {
+    if (h24) return ltr('${_two(t.hour)}:${_two(t.minute)}');
+    return _withMarker('${_h12(t.hour)}:${_two(t.minute)}', t);
+  }
+
+  /// Back-compat alias.
+  static String hmRaw(DateTime t) => hm(t);
+
+  /// A whole hour: "3 PM" / "15:00". Safe inside RTL text.
+  static String hour(DateTime t) {
+    if (h24) return ltr('${_two(t.hour)}:00');
+    return _withMarker('${_h12(t.hour)}', t);
+  }
+
+  /// Example for the settings picker.
+  static String example(bool twentyFour) {
+    final t = DateTime(2026, 1, 1, 15);
+    final keep = h24;
+    h24 = twentyFour;
+    final s = hour(t);
+    h24 = keep;
+    return s;
+  }
 }

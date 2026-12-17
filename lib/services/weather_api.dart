@@ -35,7 +35,10 @@ class WeatherApi {
   }
 
   /// Best-effort place name for coordinates (free BigDataCloud client endpoint, no key).
-  Future<String?> reverseName(double lat, double lon) async {
+  Future<String?> reverseName(double lat, double lon) async => (await reverse(lat, lon)).$1;
+
+  /// Place name and ISO country code for coordinates (both may be null).
+  Future<(String?, String?)> reverse(double lat, double lon) async {
     try {
       final uri = Uri.https('api.bigdatacloud.net', '/data/reverse-geocode-client', {
         'latitude': '$lat',
@@ -43,12 +46,13 @@ class WeatherApi {
         'localityLanguage': 'en',
       });
       final res = await _client.get(uri).timeout(const Duration(seconds: 8));
-      if (res.statusCode != 200) return null;
+      if (res.statusCode != 200) return (null, null);
       final j = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
       final n = (j['city'] ?? j['locality'] ?? j['principalSubdivision'] ?? '').toString().trim();
-      return n.isEmpty ? null : n;
+      final cc = (j['countryCode'] ?? '').toString().trim();
+      return (n.isEmpty ? null : n, cc.isEmpty ? null : cc);
     } catch (_) {
-      return null;
+      return (null, null);
     }
   }
 

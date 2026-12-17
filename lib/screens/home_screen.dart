@@ -1,11 +1,13 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import '../horizon/almanac.dart';
+import '../horizon/day_list.dart';
 import '../horizon/horizon_view.dart';
+import '../utils/insights.dart';
 import '../models/weather.dart';
 import '../services/background.dart';
 import '../services/storage.dart';
@@ -20,7 +22,13 @@ class Boot {
   final List<Place> cities;
   final int selected;
   final Map<String, Forecast> cached;
-  Boot(this.cities, this.selected, this.cached);
+
+  /// No saved cities yet: try GPS once on start.
+  final bool firstRun;
+
+  /// The "drag the graph" hint was already shown.
+  final bool hintSeen;
+  Boot(this.cities, this.selected, this.cached, {this.firstRun = false, this.hintSeen = true});
 }
 
 const kabul = Place(name: 'Kabul', region: 'Kabul', country: 'Afghanistan', lat: 34.5553, lon: 69.2075);
@@ -46,7 +54,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final Set<String> _loading = {};
   final Map<String, String> _error = {};
   final Set<String> _offline = {};
-  late final PageController _pages = PageController(initialPage: _sel);
+  final Map<String, GlobalKey<HorizonViewState>> _hKeys = {};
+  final _scroll = ScrollController();
+  bool _scrolled = false;
+  late bool _hintSeen = widget.boot.hintSeen;
   Timer? _ticker;
 
   Place get _place => _cities[_sel];
@@ -57,7 +68,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _notifySky();
     // Show cached weather instantly, then refresh in the background.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load(_place));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _load(_place);
+      if (widget.boot.firstRun) _myLocation(auto: true);
+    });
+    _scroll.addListener(() {
+      final s = _scroll.hasClients && _scroll.offset > 24;
+      if (s != _scrolled) setState(() => _scrolled = s);
+    });
     _ticker = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {}); // keeps "updated x min ago" honest
     });
@@ -67,7 +85,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
-    _pages.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -120,17 +138,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _onPage(int i) {
+  void _goTo(int i) {
+    if (i == _sel || i < 0 || i >= _cities.length) return;
     HapticFeedback.selectionClick();
     setState(() => _sel = i);
+    if (_scroll.hasClients) _scroll.jumpTo(0);
     _store.saveSelected(i);
     _notifySky();
     _load(_cities[i]);
-  }
-
-  void _goTo(int i) {
-    if (i == _sel) return;
-    _pages.animateToPage(i, duration: const Duration(milliseconds: 550), curve: Curves.easeInOutCubic);
   }
 
   Future<void> _addPlace(Place p) async {
@@ -143,9 +158,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _store.saveCities(_cities);
     final cached = await _store.loadForecast(p);
     if (cached != null && mounted) setState(() => _fc[p.key] = cached);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_pages.hasClients) _pages.jumpToPage(_cities.length - 1);
-    });
+    _goTo(_cities.length - 1);
   }
 
   Future<void> _removePlace(Place p) async {
@@ -162,7 +175,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _store.saveCities(_cities);
     await _store.saveSelected(_sel);
     _store.removeForecast(p);
-    if (_pages.hasClients) _pages.jumpToPage(_sel);
     _load(_place);
   }
 
@@ -186,16 +198,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (p != null) await _addPlace(p);
   }
 
-  Future<void> _myLocation() async {
+  Future<void> _myLocation({bool auto = false}) async {
     final m = ScaffoldMessenger.of(context);
     void say(String t, {SnackBarAction? action}) {
+      if (auto && action == null && t != S.t('locating')) return; // stay quiet on the automatic first try
       m
         ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(t), action: action));
+        ..showSnackBar(SnackBar(content: Text(t, style: const TextStyle(fontSize: 16)), action: action));
     }
 
     try {
       if (!await Geolocator.isLocationServiceEnabled()) {
+        if (auto) return;
         say(S.t('locOff'),
             action: kIsWeb
                 ? null
@@ -205,6 +219,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
       if (perm == LocationPermission.deniedForever) {
+        if (auto) return;
         say(S.t('locDeniedForever'),
             action: kIsWeb
                 ? null
@@ -224,16 +239,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       } catch (_) {
         if (!kIsWeb) pos = await Geolocator.getLastKnownPosition();
       }
+      if (!mounted) return;
       if (pos == null) {
+        m.hideCurrentSnackBar();
         say(S.t('error'));
         return;
       }
-      final name = await _api.reverseName(pos.latitude, pos.longitude) ?? '';
-      final place = Place(name: name, lat: pos.latitude, lon: pos.longitude, gps: true);
+      final (name, country) = await _api.reverse(pos.latitude, pos.longitude);
+      if (!mounted) return;
+      _autoLanguage(country);
+      final place = Place(name: name ?? '', lat: pos.latitude, lon: pos.longitude, gps: true);
       m.hideCurrentSnackBar();
-      // Replace an older GPS entry instead of piling them up.
       final old = _cities.indexWhere((c) => c.gps);
-      if (old >= 0 && _cities[old] != place) {
+      if (auto && old < 0 && _cities.length == 1 && _cities.first == kabul) {
+        // First start: the user's own place replaces the default city.
+        setState(() {
+          _cities[0] = place;
+          _fc.remove(kabul.key);
+        });
+        await _store.saveCities(_cities);
+        _load(place, force: true);
+        _notifySky();
+      } else if (old >= 0 && _cities[old] != place) {
+        // Replace an older GPS entry instead of piling them up.
         setState(() => _cities[old] = place);
         await _store.saveCities(_cities);
         _goTo(old);
@@ -242,7 +270,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         await _addPlace(place);
       }
     } catch (_) {
-      say(S.t('locDenied'));
+      if (!auto) say(S.t('locDenied'));
+    }
+  }
+
+  /// "Automatic (by location)": follow the country we are in, unless the user picked a language.
+  void _autoLanguage(String? country) {
+    if (country == null || widget.settings.language != null) return;
+    final code = S.forCountry(country);
+    if (code != widget.settings.geoLanguage || S.lang != code) {
+      widget.onSettings(widget.settings.copyWith(geoLanguage: code));
     }
   }
 
@@ -255,9 +292,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      barrierColor: Colors.black38,
+      barrierColor: Colors.black45,
       builder: (_) => DraggableScrollableSheet(
-        initialChildSize: 0.82,
+        initialChildSize: 0.86,
         minChildSize: 0.4,
         maxChildSize: 0.96,
         expand: false,
@@ -285,33 +322,64 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             widget.onSettings(n);
           }
 
-          final ts = TextStyle(color: pal.ink, fontSize: 15);
-          Widget langTile(String? code, String label) {
+          final ts = TextStyle(color: pal.ink, fontSize: 17, fontWeight: FontWeight.w600);
+          Widget langTile(String? code, String label, {String? sub}) {
             final on = s.language == code;
             return ListTile(
-              dense: true,
               title: Text(label, style: ts.copyWith(fontWeight: on ? FontWeight.w800 : FontWeight.w500)),
-              trailing: on ? Icon(Icons.check_rounded, color: pal.accent) : null,
+              subtitle: sub == null ? null : Text(sub, style: TextStyle(color: pal.soft, fontSize: 14)),
+              trailing: on ? Icon(Icons.check_circle_rounded, color: pal.accent, size: 26) : null,
               onTap: () => upd(code == null ? s.copyWith(systemLanguage: true) : s.copyWith(language: code)),
             );
           }
 
+          Widget clockChoice(bool twentyFour) {
+            final on = s.h24 == twentyFour;
+            return Expanded(
+              child: Material(
+                color: on ? pal.accent : pal.rule,
+                borderRadius: BorderRadius.circular(16),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => upd(s.copyWith(h24: twentyFour)),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+                    child: Column(children: [
+                      Text(Units.example(twentyFour),
+                          style: TextStyle(
+                              color: on ? Colors.white : pal.ink, fontSize: 22, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 2),
+                      Text(S.t(twentyFour ? 'h24' : 'h12'),
+                          style: TextStyle(color: on ? Colors.white : pal.ink, fontSize: 15, fontWeight: FontWeight.w600)),
+                    ]),
+                  ),
+                ),
+              ),
+            );
+          }
+
+          final autoName = S.names[S.resolve(null, s.geoLanguage)] ?? '';
           return DraggableScrollableSheet(
             expand: false,
-            initialChildSize: 0.7,
+            initialChildSize: 0.75,
             maxChildSize: 0.95,
             builder: (_, sc) => ListView(controller: sc, padding: const EdgeInsets.fromLTRB(8, 12, 8, 24), children: [
               Center(
                 child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(color: pal.rule, borderRadius: BorderRadius.circular(2))),
+                    width: 44,
+                    height: 5,
+                    decoration: BoxDecoration(color: pal.soft, borderRadius: BorderRadius.circular(3))),
               ),
               ListTile(
-                title: Text(S.t('settings'),
-                    style: TextStyle(color: pal.ink, fontSize: 26, fontWeight: FontWeight.w800)),
+                leading: Icon(Icons.tune_rounded, color: pal.ink, size: 28),
+                title: Text(S.t('settings'), style: TextStyle(color: pal.ink, fontSize: 26, fontWeight: FontWeight.w800)),
               ),
-              _sectionTitle(S.t('units'), pal),
+              _sectionTitle(S.t('timeFormat'), pal, Icons.schedule_rounded),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                child: Row(children: [clockChoice(false), const SizedBox(width: 10), clockChoice(true)]),
+              ),
+              _sectionTitle(S.t('units'), pal, Icons.straighten_rounded),
               SwitchListTile(
                 title: Text(S.t('fahrenheit'), style: ts),
                 value: s.fahrenheit,
@@ -322,11 +390,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 value: s.mph,
                 onChanged: (v) => upd(s.copyWith(mph: v)),
               ),
-              _sectionTitle(S.t('language'), pal),
-              langTile(null, S.t('systemLang')),
+              _sectionTitle(S.t('language'), pal, Icons.translate_rounded),
+              langTile(null, S.t('autoLang'), sub: autoName),
               for (final code in S.supported) langTile(code, S.names[code]!),
               const SizedBox(height: 12),
-              Center(child: Text(S.t('source'), style: TextStyle(color: pal.soft, fontSize: 11))),
+              Center(child: Text(S.t('source'), style: TextStyle(color: pal.soft, fontSize: 13))),
             ]),
           );
         });
@@ -334,10 +402,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _sectionTitle(String t, AlmanacPalette pal) => Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(16, 18, 16, 4),
-        child: Text(t.toUpperCase(),
-            style: TextStyle(color: pal.soft, fontSize: 12, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+  Widget _sectionTitle(String t, AlmanacPalette pal, IconData icon) => Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 20, 16, 6),
+        child: Row(children: [
+          Icon(icon, color: pal.soft, size: 20),
+          const SizedBox(width: 8),
+          Text(t, style: TextStyle(color: pal.soft, fontSize: 15, fontWeight: FontWeight.w800)),
+        ]),
       );
 
   String _status(Place p) {
@@ -348,36 +419,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return mins < 1 ? S.t('justNow') : S.f('updatedAgo', {'m': Units.num0(mins)});
   }
 
+  static const _headerH = 72.0;
+
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final top = MediaQuery.paddingOf(context).top;
     final f = _fc[_place.key];
 
-    final pager = Stack(children: [
-      ScrollConfiguration(
-        behavior: ScrollConfiguration.of(context).copyWith(dragDevices: {
-          PointerDeviceKind.touch,
-          PointerDeviceKind.mouse,
-          PointerDeviceKind.trackpad,
-          PointerDeviceKind.stylus,
-        }),
-        child: PageView.builder(
-          controller: _pages,
-          scrollDirection: Axis.vertical,
-          itemCount: _cities.length,
-          onPageChanged: _onPage,
-          itemBuilder: (_, i) => _cityPage(i, top, wide),
-        ),
-      ),
-      Positioned(top: 0, left: 0, right: 0, child: _topBar(top)),
-      if (_cities.length > 1)
-        PositionedDirectional(
-          end: 6,
-          top: 0,
-          bottom: 0,
-          child: Center(child: _rail()),
-        ),
+    final pane = Stack(children: [
+      // One city at a time (one scroll controller); switch with the city chips.
+      Positioned.fill(child: KeyedSubtree(key: ValueKey(_place.key), child: _cityPage(_sel, top, wide))),
+      Positioned(top: 0, left: 0, right: 0, child: _header(top)),
     ]);
 
     return Scaffold(
@@ -385,21 +438,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       bottomNavigationBar: const AdBanner(),
       body: wide && f != null
           ? Row(children: [
-              Expanded(child: pager),
+              Expanded(child: pane),
               SizedBox(
                 width: 400,
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 400),
-                  child: Almanac(
-                    key: ValueKey(f),
-                    f: f,
-                    pal: AlmanacPalette.of(f.current.isDay),
-                    showHandle: false,
-                  ),
+                  child: Almanac(key: ValueKey(f), f: f, pal: AlmanacPalette.of(f.current.isDay), showHandle: false),
                 ),
               ),
             ])
-          : pager,
+          : pane,
     );
   }
 
@@ -407,14 +455,55 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final p = _cities[i];
     final f = _fc[p.key];
     if (f != null) {
-      return HorizonView(
-        key: ValueKey('h${p.key}'),
-        f: f,
-        active: i == _sel,
-        padding: EdgeInsets.only(top: top + 78),
-        onOpenAlmanac: wide ? null : _openAlmanac,
-        showInsight: !wide,
-      );
+      final hKey = _hKeys.putIfAbsent(p.key, () => GlobalKey<HorizonViewState>());
+      return LayoutBuilder(builder: (context, cons) {
+        final nameH = 84.0 + (_cities.length > 1 ? 50 : 0);
+        final skyTop = top + _headerH + nameH;
+        final heroH = max(skyTop + 480, cons.maxHeight - 96);
+        return CustomScrollView(
+          controller: _scroll,
+          slivers: [
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: heroH,
+                child: Stack(children: [
+                  Positioned.fill(
+                    child: HorizonView(
+                      key: hKey,
+                      f: f,
+                      top: skyTop,
+                      showDragHint: !_hintSeen,
+                      onHintDone: () {
+                        setState(() => _hintSeen = true);
+                        _store.setHintSeen();
+                      },
+                    ),
+                  ),
+                  PositionedDirectional(start: 0, end: 0, top: top + _headerH, height: nameH, child: _nameBlock(p)),
+                ]),
+              ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 28),
+              sliver: SliverList.list(children: [
+                _insightCard(f, wide),
+                const SizedBox(height: 14),
+                DayList(
+                  f: f,
+                  onTap: (d) {
+                    _scroll.animateTo(0, duration: const Duration(milliseconds: 450), curve: Curves.easeOutCubic);
+                    hKey.currentState?.showDay(d.date);
+                  },
+                ),
+                if (!wide) ...[
+                  const SizedBox(height: 14),
+                  _bigButton(Icons.menu_book_rounded, S.t('moreDetails'), _openAlmanac),
+                ],
+              ]),
+            ),
+          ],
+        );
+      });
     }
     final err = _error[p.key];
     return Container(
@@ -430,17 +519,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           padding: const EdgeInsets.all(32),
           child: err == null
               ? Column(mainAxisSize: MainAxisSize.min, children: [
-                  const SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)),
+                  const SizedBox(width: 34, height: 34, child: CircularProgressIndicator(strokeWidth: 3, color: Colors.white)),
                   const SizedBox(height: 16),
-                  Text(S.t('loading'), style: const TextStyle(color: Colors.white70)),
+                  Text(S.t('loading'), style: const TextStyle(color: Colors.white, fontSize: 17)),
                 ])
               : Column(mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(Icons.cloud_off_rounded, color: Colors.white, size: 56),
+                  const Icon(Icons.cloud_off_rounded, color: Colors.white, size: 64),
                   const SizedBox(height: 12),
-                  Text(err, style: const TextStyle(color: Colors.white, fontSize: 16), textAlign: TextAlign.center),
+                  Text(err, style: const TextStyle(color: Colors.white, fontSize: 18), textAlign: TextAlign.center),
                   const SizedBox(height: 16),
                   FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF14206A)),
+                    style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFF14206A),
+                        textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontSize: 17, fontWeight: FontWeight.w800)),
                     onPressed: () => _load(p, force: true),
                     icon: const Icon(Icons.refresh_rounded),
                     label: Text(S.t('retry')),
@@ -451,95 +543,175 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  static const _tsh = [Shadow(color: Color(0x88000000), blurRadius: 10)];
+  static const _tsh = [Shadow(color: Color(0xAA000000), blurRadius: 10), Shadow(color: Color(0x66000000), blurRadius: 3)];
 
-  Widget _topBar(double top) {
-    final p = _place;
-    final busy = _loading.contains(p.key);
-    return Padding(
-      padding: EdgeInsetsDirectional.fromSTEB(20, top + 10, 8, 0),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 350),
-            transitionBuilder: (c, a) => FadeTransition(
-              opacity: a,
-              child: SlideTransition(position: Tween(begin: const Offset(0, 0.3), end: Offset.zero).animate(a), child: c),
-            ),
-            child: Column(
-              key: ValueKey(p.key),
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
-                  Image.asset('assets/brand/logo.png', width: 18, height: 18),
-                  const SizedBox(width: 6),
-                  Text(S.t('app').toUpperCase(),
-                      style: const TextStyle(
-                          color: Colors.white70, fontSize: 11, letterSpacing: 2.2, fontWeight: FontWeight.w800, shadows: _tsh)),
-                ]),
-                const SizedBox(height: 2),
-                Text(p.display,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800, height: 1.1, shadows: _tsh)),
-                GestureDetector(
-                  onTap: () => _load(p, force: true),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    if (busy)
-                      const Padding(
-                        padding: EdgeInsetsDirectional.only(end: 6),
-                        child: SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.6, color: Colors.white)),
-                      )
-                    else if (_offline.contains(p.key))
-                      const Padding(
-                        padding: EdgeInsetsDirectional.only(end: 4),
-                        child: Icon(Icons.cloud_off_rounded, size: 13, color: Colors.white70),
-                      ),
-                    Flexible(
-                      child: Text(_status(p),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white70, fontSize: 12, shadows: _tsh)),
-                    ),
-                  ]),
-                ),
-              ],
-            ),
-          ),
-        ),
-        _iconBtn(Icons.near_me_rounded, S.t('myLocation'), _myLocation),
-        _iconBtn(Icons.add_location_alt_rounded, S.t('addCity'), _search),
-        _iconBtn(Icons.tune_rounded, S.t('settings'), _openSettings),
+  /// Logo + three labelled buttons. Turns solid once the page scrolls under it.
+  Widget _header(double top) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      color: _scrolled ? const Color(0xFF101A55) : Colors.transparent,
+      padding: EdgeInsetsDirectional.fromSTEB(14, top + 8, 8, 6),
+      height: top + _headerH,
+      child: Row(children: [
+        Image.asset('assets/brand/logo.png', width: 26, height: 26),
+        const SizedBox(width: 6),
+        Text(S.t('app'),
+            style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800, shadows: _tsh)),
+        const Spacer(),
+        _labeledBtn(Icons.my_location_rounded, S.t('locShort'), () => _myLocation()),
+        _labeledBtn(Icons.add_location_alt_rounded, S.t('addShort'), _search),
+        _labeledBtn(Icons.settings_rounded, S.t('setShort'), _openSettings),
       ]),
     );
   }
 
-  Widget _iconBtn(IconData i, String tip, VoidCallback onTap) => IconButton(
-        onPressed: onTap,
-        tooltip: tip,
-        icon: Icon(i, color: Colors.white, shadows: _tsh),
+  Widget _labeledBtn(IconData i, String label, VoidCallback onTap) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: Material(
+          color: Colors.black.withValues(alpha: 0.28),
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: onTap,
+            child: SizedBox(
+              width: 70,
+              height: 56,
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(i, color: Colors.white, size: 26),
+                const SizedBox(height: 2),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(label,
+                        maxLines: 1,
+                        style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ),
       );
 
-  Widget _rail() => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: List.generate(_cities.length, (i) {
-          final on = i == _sel;
-          return GestureDetector(
-            onTap: () => _goTo(i),
-            child: Tooltip(
-              message: _cities[i].display,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 300),
-                margin: const EdgeInsets.symmetric(vertical: 4),
-                width: 6,
-                height: on ? 26 : 6,
-                decoration: BoxDecoration(
-                  color: on ? Colors.white : Colors.white54,
-                  borderRadius: BorderRadius.circular(3),
+  /// City name, "updated" line and (with several cities) one tappable chip per city.
+  Widget _nameBlock(Place p) {
+    final busy = _loading.contains(p.key);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(18, 2, 18, 0),
+        child: Text(p.display,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.w800, height: 1.15, shadows: _tsh)),
+      ),
+      Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(14, 4, 18, 0),
+        child: GestureDetector(
+          onTap: () => _load(p, force: true),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.35), borderRadius: BorderRadius.circular(12)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (busy)
+                const Padding(
+                  padding: EdgeInsetsDirectional.only(end: 6),
+                  child: SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 5),
+                  child: Icon(_offline.contains(p.key) ? Icons.cloud_off_rounded : Icons.refresh_rounded,
+                      size: 16, color: Colors.white),
                 ),
+              Flexible(
+                child: Text(_status(p),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
               ),
+            ]),
+          ),
+        ),
+      ),
+      if (_cities.length > 1)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: SizedBox(
+            height: 40,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              itemCount: _cities.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, i) {
+                final on = i == _sel;
+                final c = _cities[i];
+                return Material(
+                  color: on ? Colors.white : Colors.black.withValues(alpha: 0.35),
+                  shape: StadiumBorder(side: BorderSide(color: Colors.white.withValues(alpha: on ? 1 : 0.4))),
+                  child: InkWell(
+                    customBorder: const StadiumBorder(),
+                    onTap: () => _goTo(i),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (c.gps) ...[
+                          Icon(Icons.my_location_rounded, size: 16, color: on ? const Color(0xFF14206A) : Colors.white),
+                          const SizedBox(width: 5),
+                        ],
+                        Text(c.display,
+                            style: TextStyle(
+                                color: on ? const Color(0xFF14206A) : Colors.white,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800)),
+                      ]),
+                    ),
+                  ),
+                );
+              },
             ),
-          );
-        }),
+          ),
+        ),
+    ]);
+  }
+
+  Widget _insightCard(Forecast f, bool wide) => Material(
+        color: const Color(0xFF0B1440),
+        borderRadius: BorderRadius.circular(22),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(22),
+          onTap: wide ? null : _openAlmanac,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+            ),
+            child: Row(children: [
+              const Icon(Icons.lightbulb_rounded, color: Color(0xFFFFD54F), size: 28),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(Insights.headline(f),
+                    style: const TextStyle(color: Colors.white, fontSize: 17, height: 1.4, fontWeight: FontWeight.w600)),
+              ),
+            ]),
+          ),
+        ),
+      );
+
+  Widget _bigButton(IconData icon, String text, VoidCallback onTap) => SizedBox(
+        height: 58,
+        child: FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: Colors.white,
+            foregroundColor: const Color(0xFF14206A),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontSize: 18, fontWeight: FontWeight.w800),
+          ),
+          onPressed: onTap,
+          icon: Icon(icon, size: 26),
+          label: Text(text),
+        ),
       );
 }

@@ -20,6 +20,7 @@ Future<void> main() async {
 
   // Pre-load saved cities and their last forecasts so the first frame shows weather.
   var cities = await store.loadCities();
+  final firstRun = cities.isEmpty;
   if (cities.isEmpty) cities = [kabul];
   final sel = (await store.loadSelected()).clamp(0, cities.length - 1);
   final cached = <String, dynamic>{};
@@ -28,7 +29,8 @@ Future<void> main() async {
     if (f != null) cached[c.key] = f;
   }));
 
-  runApp(HawaApp(settings: settings, boot: Boot(cities, sel, cached.cast())));
+  final hintSeen = await store.hintSeen();
+  runApp(HawaApp(settings: settings, boot: Boot(cities, sel, cached.cast(), firstRun: firstRun, hintSeen: hintSeen)));
 
   // Notifications, hourly background alerts and widget refresh.
   Background.initNotifications(requestPermission: true).catchError((_) {});
@@ -36,7 +38,8 @@ Future<void> main() async {
 }
 
 void _apply(Settings s) {
-  S.lang = S.resolve(s.language);
+  S.lang = S.resolve(s.language, s.geoLanguage);
+  Units.h24 = s.h24;
   Units.fahrenheit = s.fahrenheit;
   Units.mph = s.mph;
 }

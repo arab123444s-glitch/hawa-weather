@@ -115,7 +115,8 @@ class Background {
   static Future<void> runOnce() async {
     final store = Storage();
     final settings = await store.loadSettings();
-    S.lang = S.resolve(settings.language);
+    S.lang = S.resolve(settings.language, settings.geoLanguage);
+    Units.h24 = settings.h24;
     Units.fahrenheit = settings.fahrenheit;
     Units.mph = settings.mph;
     final cities = await store.loadCities();
