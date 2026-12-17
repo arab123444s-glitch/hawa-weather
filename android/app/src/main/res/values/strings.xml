@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_small">Hawa — small</string>
+    <string name="widget_medium">Hawa — medium (next hours)</string>
+</resources>

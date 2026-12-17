@@ -95,6 +95,11 @@ class HourPoint {
   final int cloud;
   final int humidity;
   final bool isDay;
+
+  /// Sea-level pressure (hPa), dew point (°C) and gusts (km/h); 0 when unknown.
+  final double pressure;
+  final double dew;
+  final double gust;
   const HourPoint({
     required this.time,
     required this.temp,
@@ -109,6 +114,9 @@ class HourPoint {
     required this.cloud,
     required this.humidity,
     required this.isDay,
+    this.pressure = 0,
+    this.dew = 0,
+    this.gust = 0,
   });
 }
 
@@ -157,6 +165,12 @@ class Forecast {
   final Map<String, dynamic> raw;
   final Map<String, dynamic>? rawAir;
 
+  /// 'om' = Open-Meteo (main source), 'met' = MET Norway (backup source).
+  final String source;
+
+  /// Rain chances were estimated from amounts (MET gives no probability here).
+  final bool estimated;
+
   Forecast({
     required this.place,
     required this.current,
@@ -169,6 +183,8 @@ class Forecast {
     required this.utcOffset,
     required this.raw,
     required this.rawAir,
+    this.source = 'om',
+    this.estimated = false,
   });
 
   /// "Now" at the place (naive local wall-clock time).
@@ -231,6 +247,9 @@ class Forecast {
     final cc = _list(h['cloud_cover']);
     final rh = _list(h['relative_humidity_2m']);
     final day = _list(h['is_day']);
+    final pres = _list(h['pressure_msl']);
+    final dew = _list(h['dew_point_2m']);
+    final gust = _list(h['wind_gusts_10m']);
     dynamic at(List l, int k) => k < l.length ? l[k] : null;
     final hours = <HourPoint>[];
     for (int k = hStart; k < hTimes.length; k++) {
@@ -250,6 +269,9 @@ class Forecast {
         cloud: _i(at(cc, k)),
         humidity: _i(at(rh, k)),
         isDay: at(day, k) == null ? (hTimes[k].hour >= 6 && hTimes[k].hour < 18) : _i(at(day, k)) == 1,
+        pressure: _d(at(pres, k)),
+        dew: _d(at(dew, k)),
+        gust: _d(at(gust, k)),
       ));
     }
 
@@ -306,6 +328,8 @@ class Forecast {
       utcOffset: offset,
       raw: j,
       rawAir: airJson,
+      source: j['hawa_source'] == 'met' ? 'met' : 'om',
+      estimated: j['hawa_est'] == true,
     );
   }
 }

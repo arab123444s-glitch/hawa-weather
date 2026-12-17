@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_small">ہوا — چھوٹا</string>
+    <string name="widget_medium">ہوا — درمیانہ (اگلے گھنٹے)</string>
+</resources>

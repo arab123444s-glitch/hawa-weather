@@ -1,3 +1,4 @@
+import 'dart:ui' show Color;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:home_widget/home_widget.dart';
@@ -8,6 +9,7 @@ import '../utils/insights.dart';
 import '../utils/strings.dart';
 import '../utils/units.dart';
 import '../utils/wmo.dart';
+import 'alert_engine.dart';
 import 'storage.dart';
 import 'weather_api.dart';
 
@@ -23,9 +25,11 @@ bool get _notifSupported =>
         defaultTargetPlatform == TargetPlatform.linux);
 
 const _taskName = 'hawa_refresh';
+const _morningTask = 'hawa_morning';
 const iosAppGroup = 'group.com.amrullaharab.hawa';
 
-/// Notifications, background refresh (alerts + morning summary) and home-screen widget.
+/// Notifications, background refresh (alerts + morning summary) and home-screen widgets.
+/// Everything is for the home city (★ = first city in the list).
 class Background {
   static final _notif = FlutterLocalNotificationsPlugin();
   static bool _ready = false;
@@ -34,7 +38,7 @@ class Background {
     if (!_notifSupported) return;
     if (!_ready) {
       const settings = InitializationSettings(
-        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        android: AndroidInitializationSettings('@drawable/ic_stat_weather'),
         iOS: DarwinInitializationSettings(
           requestAlertPermission: false,
           requestBadgePermission: false,
@@ -46,13 +50,31 @@ class Background {
       await _notif.initialize(settings);
       _ready = true;
     }
-    if (requestPermission) {
-      await _notif
-          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-          ?.requestNotificationsPermission();
-      await _notif
-          .resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>()
-          ?.requestPermissions(alert: true, badge: true, sound: true);
+    if (requestPermission) await askPermission();
+  }
+
+  static Future<bool> askPermission() async {
+    if (!_notifSupported) return false;
+    final a = await _notif
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+        ?.requestNotificationsPermission();
+    final i = await _notif
+        .resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>()
+        ?.requestPermissions(alert: true, badge: true, sound: true);
+    return a ?? i ?? true;
+  }
+
+  /// False when the user blocked Hawa's notifications (Android).
+  static Future<bool> notificationsAllowed() async {
+    if (!_notifSupported) return true;
+    try {
+      await initNotifications();
+      return await _notif
+              .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+              ?.areNotificationsEnabled() ??
+          true;
+    } catch (_) {
+      return true;
     }
   }
 
@@ -67,7 +89,11 @@ class Background {
         android: AndroidNotificationDetails(
           urgent ? 'hawa_alerts' : 'hawa_daily',
           urgent ? S.t('chAlerts') : S.t('chDaily'),
-          importance: urgent ? Importance.max : Importance.defaultImportance,
+          channelDescription: urgent ? S.t('chAlertsSub') : S.t('chDailySub'),
+          icon: 'ic_stat_weather',
+          color: const Color(0xFF245CFF),
+          category: urgent ? AndroidNotificationCategory.event : AndroidNotificationCategory.status,
+          importance: urgent ? Importance.high : Importance.defaultImportance,
           priority: urgent ? Priority.high : Priority.defaultPriority,
           styleInformation: BigTextStyleInformation(body),
         ),
@@ -77,8 +103,8 @@ class Background {
     );
   }
 
-  /// Start periodic background checks (Android & iOS).
-  static Future<void> schedule() async {
+  /// Start periodic background checks (Android & iOS) and the morning summary.
+  static Future<void> schedule([Settings? s]) async {
     if (!isMobile) return;
     if (defaultTargetPlatform == TargetPlatform.iOS) {
       await HomeWidget.setAppGroupId(iosAppGroup);
@@ -90,29 +116,108 @@ class Background {
       frequency: const Duration(hours: 1),
       constraints: Constraints(networkType: NetworkType.connected),
       existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+      backoffPolicy: BackoffPolicy.exponential,
+      backoffPolicyDelay: const Duration(minutes: 15),
     );
+    await scheduleMorning(s ?? await Storage().loadSettings());
   }
 
-  /// Push the latest forecast to the home-screen widget.
+  /// One-off job at the chosen morning time; it re-schedules itself every day.
+  static Future<void> scheduleMorning(Settings s) async {
+    if (!isMobile || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      if (!s.nMorning) {
+        await Workmanager().cancelByUniqueName(_morningTask);
+        return;
+      }
+      final now = DateTime.now();
+      var at = DateTime(now.year, now.month, now.day, s.morningMin ~/ 60, s.morningMin % 60);
+      if (!at.isAfter(now.add(const Duration(minutes: 1)))) at = at.add(const Duration(days: 1));
+      await Workmanager().registerOneOffTask(
+        _morningTask,
+        _morningTask,
+        initialDelay: at.difference(now),
+        existingWorkPolicy: ExistingWorkPolicy.replace,
+        constraints: Constraints(networkType: NetworkType.connected),
+      );
+    } catch (_) {}
+  }
+
+  static String _bg(int code, bool day) {
+    switch (Wmo.sky(code)) {
+      case Sky.clear:
+      case Sky.partly:
+        return day ? 'clear_day' : 'clear_night';
+      case Sky.cloudy:
+        return day ? 'cloudy_day' : 'cloudy_night';
+      case Sky.fog:
+        return 'fog';
+      case Sky.drizzle:
+      case Sky.rain:
+        return 'rain';
+      case Sky.snow:
+        return 'snow';
+      case Sky.storm:
+        return 'storm';
+    }
+  }
+
+  static String _icon(int code, bool day) {
+    switch (Wmo.sky(code)) {
+      case Sky.clear:
+        return day ? 'sun' : 'moon';
+      case Sky.partly:
+        return day ? 'partly_day' : 'partly_night';
+      case Sky.cloudy:
+        return 'cloud';
+      case Sky.fog:
+        return 'fog';
+      case Sky.drizzle:
+      case Sky.rain:
+        return 'rain';
+      case Sky.snow:
+        return 'snow';
+      case Sky.storm:
+        return 'storm';
+    }
+  }
+
+  /// Push the latest forecast to both home-screen widgets (small 2×2, medium 4×2).
   static Future<void> updateWidget(Forecast f) async {
     if (!isMobile) return;
     try {
       final d = f.days.first;
+      final c = f.current;
       final nextRain = f.hours.take(12).map((h) => h.rainChance).fold<int>(0, (a, b) => a > b ? a : b);
-      await Future.wait([
-        HomeWidget.saveWidgetData<String>('city', f.place.display),
-        HomeWidget.saveWidgetData<String>('temp', Units.temp(f.current.temp)),
-        HomeWidget.saveWidgetData<String>('cond', Wmo.text(f.current.code)),
-        HomeWidget.saveWidgetData<String>('hilo', '${S.t('high')} ${Units.temp(d.max)}  ${S.t('low')} ${Units.temp(d.min)}'),
-        HomeWidget.saveWidgetData<String>('rain', S.f('widgetRain', {'p': Units.pct(nextRain)})),
-        HomeWidget.saveWidgetData<String>('updated', Units.hm(f.fetchedAt)),
-      ]);
+      final data = <String, String>{
+        'city': '${f.place.display} ★',
+        'temp': Units.tempRaw(c.temp),
+        'cond': Wmo.text(c.code),
+        'hilo': '↑${Units.temp(d.max)}  ↓${Units.temp(d.min)}',
+        'rain': '💧 ${S.f('widgetRain', {'p': Units.pct(nextRain)})}',
+        'feels': '${S.t('feels')} ${Units.temp(c.feelsLike)}',
+        'updated': Units.hm(f.fetchedAt),
+        'bg': _bg(c.code, c.isDay),
+        'icon': _icon(c.code, c.isDay),
+        'rtl': S.rtl ? '1' : '0',
+      };
+      // Next hours for the medium widget: every 2nd hour, 5 slots.
+      for (int i = 0; i < 5; i++) {
+        final k = 1 + i * 2;
+        if (k >= f.hours.length) break;
+        final h = f.hours[k];
+        data['h${i}_time'] = Units.hour(h.time);
+        data['h${i}_temp'] = Units.tempRaw(h.temp);
+        data['h${i}_icon'] = _icon(h.code, h.isDay);
+      }
+      await Future.wait(data.entries.map((e) => HomeWidget.saveWidgetData<String>(e.key, e.value)));
       await HomeWidget.updateWidget(androidName: 'HawaWidgetProvider', iOSName: 'HawaWidget');
+      await HomeWidget.updateWidget(androidName: 'HawaWidgetMediumProvider');
     } catch (_) {}
   }
 
-  /// One refresh: fetch, update widget, send new alerts and the morning summary.
-  static Future<void> runOnce() async {
+  /// One refresh of the home city: fetch, update widgets, send new alerts and the morning summary.
+  static Future<void> runOnce({bool morning = false}) async {
     final store = Storage();
     final settings = await store.loadSettings();
     S.lang = S.resolve(settings.language, settings.geoLanguage);
@@ -120,45 +225,47 @@ class Background {
     Units.fahrenheit = settings.fahrenheit;
     Units.mph = settings.mph;
     final cities = await store.loadCities();
-    final place = cities.isEmpty
-        ? const Place(name: 'Kabul', lat: 34.5553, lon: 69.2075)
-        : cities[(await store.loadSelected()).clamp(0, cities.length - 1)];
-    final f = await WeatherApi().fetch(place);
-    await store.saveForecast(f);
+    final place = cities.isEmpty ? const Place(name: 'Kabul', lat: 34.5553, lon: 69.2075) : cities.first;
+    Forecast f;
+    try {
+      f = await WeatherApi().fetch(place);
+      await store.saveForecast(f);
+    } catch (e) {
+      final cached = await store.loadForecast(place);
+      if (cached == null) rethrow;
+      f = cached;
+    }
     await updateWidget(f);
-    await notifyFor(f);
+    await notifyFor(f, settings, morning: morning);
   }
 
-  static Future<void> notifyFor(Forecast f) async {
+  static String _today() => DateTime.now().toIso8601String().substring(0, 10);
+
+  static Future<void> notifyFor(Forecast f, Settings s, {bool morning = false}) async {
+    if (!await notificationsAllowed()) return;
     final prefs = await SharedPreferences.getInstance();
-    final today = DateTime.now().toIso8601String().substring(0, 10);
 
-    // Severe weather alerts, each sent once per day.
-    final sent = prefs.getStringList('sentAlerts') ?? [];
-    final fresh = sent.where((s) => s.startsWith(today)).toList();
-    for (final a in Insights.alerts(f)) {
-      final key = '$today|${a.text}';
-      if (fresh.contains(key)) continue;
-      await show(key.hashCode & 0x7fffffff, '⚠️ ${S.t('alerts')} · ${f.place.display}', a.text, urgent: true);
-      fresh.add(key);
-    }
-    await prefs.setStringList('sentAlerts', fresh);
-
-    // Rain starting soon (nowcast).
-    final n = f.nowcast;
-    if (n.isNotEmpty && n.first < 0.1 && n.any((v) => v >= 0.3)) {
-      final hourKey = '${today}T${DateTime.now().hour}';
-      if (prefs.getString('rainSoon') != hourKey) {
-        await show(1001, '☔ ${f.place.display}', Insights.nowcastText(f));
-        await prefs.setString('rainSoon', hourKey);
-      }
+    // Weather alerts: each event once (see AlertEngine).
+    final alerts = await AlertEngine.fresh(AlertEngine.find(f, s));
+    for (final a in alerts) {
+      await show(200 + a.type.index, '⚠️ ${a.title}', a.body, urgent: true);
     }
 
-    // Morning summary between 6 and 9.
-    final h = DateTime.now().hour;
-    if (h >= 6 && h <= 9 && prefs.getString('morning') != today) {
-      await show(1000, '${Wmo.text(f.current.code)} · ${Units.temp(f.current.temp)} · ${f.place.display}', Insights.summary(f));
-      await prefs.setString('morning', today);
+    // Morning summary: from the morning job, or (backup) the first hourly run
+    // within 3 hours after the chosen time.
+    if (!s.nMorning) return;
+    final now = DateTime.now();
+    final mins = now.hour * 60 + now.minute;
+    final inWindow = mins >= s.morningMin - 5 && mins <= s.morningMin + 180;
+    if ((morning || inWindow) && prefs.getString('morningSent') != _today()) {
+      final d = f.days.first;
+      final c = f.current;
+      await show(
+        1000,
+        '${f.place.display} · ${Units.temp(c.temp)} · ${Wmo.text(c.code)}',
+        '${S.t('high')} ${Units.temp(d.max)} · ${S.t('low')} ${Units.temp(d.min)}\n${Insights.summary(f)}',
+      );
+      await prefs.setString('morningSent', _today());
     }
   }
 }
@@ -167,9 +274,16 @@ class Background {
 void callbackDispatcher() {
   Workmanager().executeTask((task, input) async {
     try {
-      await Background.runOnce();
+      final morning = task == _morningTask;
+      await Background.runOnce(morning: morning);
+      if (morning) await Background.scheduleMorning(await Storage().loadSettings());
       return true;
     } catch (_) {
+      if (task == _morningTask) {
+        try {
+          await Background.scheduleMorning(await Storage().loadSettings());
+        } catch (_) {}
+      }
       return false;
     }
   });

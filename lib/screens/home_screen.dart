@@ -15,6 +15,7 @@ import '../services/weather_api.dart';
 import '../utils/strings.dart';
 import '../utils/units.dart';
 import '../widgets/ad_banner.dart';
+import 'map_screen.dart';
 import 'search_screen.dart';
 
 /// What main() pre-loads so the first frame already shows weather.
@@ -119,10 +120,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _offline.remove(k);
       });
       _store.saveForecast(f);
-      if (place == _place) {
-        Background.updateWidget(f);
-        _notifySky();
-      }
+      if (place == _cities.first) Background.updateWidget(f);
+      if (place == _place) _notifySky();
     } catch (e) {
       debugPrint('load failed: $e');
       if (!mounted) return;
@@ -184,7 +183,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 420),
         reverseTransitionDuration: const Duration(milliseconds: 300),
-        pageBuilder: (_, __, ___) => SearchScreen(api: _api, saved: _cities, onRemove: _removePlace),
+        pageBuilder: (_, __, ___) =>
+            SearchScreen(api: _api, saved: _cities, onRemove: _removePlace, onMakeHome: _makeHome),
         transitionsBuilder: (_, a, __, child) {
           final c = CurvedAnimation(parent: a, curve: Curves.easeOutCubic);
           return FadeTransition(
@@ -196,6 +196,41 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     if (p != null) await _addPlace(p);
+  }
+
+  Future<void> _openMap() async {
+    final p = await Navigator.push<Place>(
+      context,
+      MaterialPageRoute(builder: (_) => MapScreen(api: _api)),
+    );
+    if (p != null) await _addPlace(p);
+  }
+
+  /// The home city (★, first in the list) is the one used by widgets and alerts.
+  Future<void> _makeHome(Place p) async {
+    final i = _cities.indexOf(p);
+    if (i <= 0) return;
+    final current = _place;
+    setState(() {
+      _cities.removeAt(i);
+      _cities.insert(0, p);
+      _sel = _cities.indexOf(current);
+    });
+    await _store.saveCities(_cities);
+    await _store.saveSelected(_sel);
+    final f = _fc[p.key];
+    if (f != null) Background.updateWidget(f);
+  }
+
+  void _refreshTap(Place p) {
+    final f = _fc[p.key];
+    if (f != null && !_offline.contains(p.key) && DateTime.now().difference(f.fetchedAt) < const Duration(minutes: 10)) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(S.t('upToDate'), style: const TextStyle(fontSize: 16))));
+      return;
+    }
+    _load(p, force: true);
   }
 
   Future<void> _myLocation({bool auto = false}) async {
@@ -390,11 +425,82 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 value: s.mph,
                 onChanged: (v) => upd(s.copyWith(mph: v)),
               ),
+              _sectionTitle(S.t('notifications'), pal, Icons.notifications_active_rounded),
+              if (!kIsWeb)
+                FutureBuilder<bool>(
+                  future: Background.notificationsAllowed(),
+                  builder: (_, snap) => snap.data == false
+                      ? ListTile(
+                          leading: const Icon(Icons.notifications_off_rounded, color: Color(0xFFD32F2F), size: 28),
+                          title: Text(S.t('nBlocked'),
+                              style: ts.copyWith(color: const Color(0xFFD32F2F), fontWeight: FontWeight.w800)),
+                          onTap: () async {
+                            final ok = await Background.askPermission();
+                            if (!ok) await Geolocator.openAppSettings();
+                            set(() {});
+                          },
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              SwitchListTile(
+                title: Text(S.t('nMorning'), style: ts),
+                subtitle: Text(S.t('chDailySub'), style: TextStyle(color: pal.soft, fontSize: 14)),
+                value: s.nMorning,
+                onChanged: (v) {
+                  upd(s.copyWith(nMorning: v));
+                  Background.scheduleMorning(s);
+                },
+              ),
+              if (s.nMorning)
+                ListTile(
+                  leading: Icon(Icons.alarm_rounded, color: pal.ink, size: 26),
+                  title: Text(S.t('nMorningTime'), style: ts),
+                  trailing: Text(Units.hm(DateTime(2026, 1, 1, s.morningMin ~/ 60, s.morningMin % 60)),
+                      style: ts.copyWith(fontSize: 19, fontWeight: FontWeight.w800, color: pal.accent)),
+                  onTap: () async {
+                    final t = await showTimePicker(
+                      context: ctx,
+                      initialTime: TimeOfDay(hour: s.morningMin ~/ 60, minute: s.morningMin % 60),
+                      builder: (c, child) => MediaQuery(
+                        data: MediaQuery.of(c).copyWith(alwaysUse24HourFormat: s.h24),
+                        child: child!,
+                      ),
+                    );
+                    if (t == null) return;
+                    upd(s.copyWith(morningMin: t.hour * 60 + t.minute));
+                    Background.scheduleMorning(s);
+                  },
+                ),
+              SwitchListTile(
+                title: Text(S.t('nRain'), style: ts),
+                subtitle: Text(S.t('nRainSub'), style: TextStyle(color: pal.soft, fontSize: 14)),
+                value: s.nRain,
+                onChanged: (v) => upd(s.copyWith(nRain: v)),
+              ),
+              SwitchListTile(
+                title: Text(S.t('nStorm'), style: ts),
+                subtitle: Text(S.t('nStormSub'), style: TextStyle(color: pal.soft, fontSize: 14)),
+                value: s.nStorm,
+                onChanged: (v) => upd(s.copyWith(nStorm: v)),
+              ),
+              SwitchListTile(
+                title: Text(S.t('nExtreme'), style: ts),
+                subtitle: Text(S.t('nExtremeSub'), style: TextStyle(color: pal.soft, fontSize: 14)),
+                value: s.nExtreme,
+                onChanged: (v) => upd(s.copyWith(nExtreme: v)),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                child: Text(S.t('nHomeCity'), style: TextStyle(color: pal.soft, fontSize: 14)),
+              ),
               _sectionTitle(S.t('language'), pal, Icons.translate_rounded),
               langTile(null, S.t('autoLang'), sub: autoName),
               for (final code in S.supported) langTile(code, S.names[code]!),
               const SizedBox(height: 12),
-              Center(child: Text(S.t('source'), style: TextStyle(color: pal.soft, fontSize: 13))),
+              Center(
+                child: Text('${S.t('source')}\n${S.t('sourceMet')}\n${S.t('osm')}',
+                    textAlign: TextAlign.center, style: TextStyle(color: pal.soft, fontSize: 13, height: 1.5)),
+              ),
             ]),
           );
         });
@@ -499,6 +605,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   const SizedBox(height: 14),
                   _bigButton(Icons.menu_book_rounded, S.t('moreDetails'), _openAlmanac),
                 ],
+                const SizedBox(height: 12),
+                _bigButton(Icons.map_rounded, S.t('mapBtn'), _openMap),
               ]),
             ),
           ],
@@ -608,7 +716,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(14, 4, 18, 0),
         child: GestureDetector(
-          onTap: () => _load(p, force: true),
+          onTap: () => _refreshTap(p),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.35), borderRadius: BorderRadius.circular(12)),

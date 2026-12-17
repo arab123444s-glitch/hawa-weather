@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_small">هوا — صغير</string>
+    <string name="widget_medium">هوا — متوسط (الساعات القادمة)</string>
+</resources>

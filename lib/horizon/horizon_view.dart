@@ -250,7 +250,7 @@ class _Readout extends StatelessWidget {
           final day = f.dayFor(hp.time);
           final when = atNow ? S.t('now') : '${Insights.dayName(hp.time, f)}  ${Units.hour(hp.time)}';
           final chips = <Widget>[
-            _chip(Icons.water_drop_rounded, Units.pct(hp.rainChance), const Color(0xFF9FD8FF)),
+            _chip(Icons.water_drop_rounded, '${f.estimated ? '≈' : ''}${Units.pct(hp.rainChance)}', const Color(0xFF9FD8FF)),
             _chip(Icons.air_rounded, Units.wind(atNow && fresh ? f.current.windSpeed : hp.wind), Colors.white),
             _chip(Icons.thermostat_rounded, '${S.t('feels')} ${Units.temp(feels)}', const Color(0xFFFFD58A)),
             if (day != null)

@@ -64,6 +64,16 @@ android {
     }
 }
 
+// Smaller download: store native libraries compressed inside the APK
+// (Flutter's engine is ~11 MB uncompressed). Android unpacks them at install.
+android {
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17

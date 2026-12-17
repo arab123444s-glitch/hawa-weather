@@ -12,7 +12,7 @@ class Wmo {
     if (c == 45 || c == 48) return Sky.fog;
     if (c >= 51 && c <= 57) return Sky.drizzle;
     if ((c >= 61 && c <= 67) || (c >= 80 && c <= 82)) return Sky.rain;
-    if ((c >= 71 && c <= 77) || c == 85 || c == 86) return Sky.snow;
+    if ((c >= 71 && c <= 77) || c == 85 || c == 86 || c == 68 || c == 69) return Sky.snow;
     if (c >= 95) return Sky.storm;
     return Sky.cloudy;
   }
@@ -34,6 +34,7 @@ class Wmo {
       case 63: return 'c63';
       case 65: return 'c65';
       case 66: case 67: return 'c66';
+      case 68: case 69: return 'c68';
       case 71: return 'c71';
       case 73: return 'c73';
       case 75: return 'c75';
@@ -52,9 +53,9 @@ class Wmo {
   /// 0..1 precipitation intensity hint from the code (used when mm is missing).
   static double intensity(int c) {
     switch (c) {
-      case 51: case 56: case 61: case 71: case 80: case 85: return 0.35;
+      case 51: case 56: case 61: case 71: case 80: case 85: case 68: return 0.35;
       case 53: case 63: case 73: case 81: case 77: return 0.6;
-      case 55: case 57: case 65: case 66: case 67: case 75: case 82: case 86: case 95: case 96: case 99: return 1.0;
+      case 55: case 57: case 65: case 66: case 67: case 75: case 82: case 86: case 69: case 95: case 96: case 99: return 1.0;
       default: return 0;
     }
   }

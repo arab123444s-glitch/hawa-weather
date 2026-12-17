@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_small">Hawa — छोटा</string>
+    <string name="widget_medium">Hawa — मध्यम (अगले घंटे)</string>
+</resources>

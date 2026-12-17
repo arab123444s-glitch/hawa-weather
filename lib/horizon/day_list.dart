@@ -40,6 +40,11 @@ class DayList extends StatelessWidget {
           if (i > 0) Divider(height: 1, thickness: 1, indent: 14, endIndent: 14, color: Colors.white.withValues(alpha: 0.10)),
           _row(days[i], i == 0),
         ],
+        if (f.estimated)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(14, 6, 14, 6),
+            child: Text(S.t('estNote'), style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 13)),
+          ),
       ]),
     );
   }
@@ -68,7 +73,7 @@ class DayList extends StatelessWidget {
             child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               Icon(Icons.water_drop_rounded, size: 16, color: rain >= 20 ? const Color(0xFF7CC8FF) : const Color(0x80FFFFFF)),
               const SizedBox(width: 3),
-              Text(Units.pct(rain),
+              Text('${f.estimated ? '≈' : ''}${Units.pct(rain)}',
                   style: TextStyle(
                       color: rain >= 20 ? const Color(0xFFB8E2FF) : const Color(0xCCFFFFFF),
                       fontSize: 15,

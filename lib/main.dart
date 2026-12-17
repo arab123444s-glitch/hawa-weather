@@ -34,7 +34,7 @@ Future<void> main() async {
 
   // Notifications, hourly background alerts and widget refresh.
   Background.initNotifications(requestPermission: true).catchError((_) {});
-  Background.schedule().catchError((_) {});
+  Background.schedule(settings).catchError((_) {});
 }
 
 void _apply(Settings s) {

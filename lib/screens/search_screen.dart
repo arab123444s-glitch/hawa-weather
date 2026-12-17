@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../models/weather.dart';
 import '../services/weather_api.dart';
+import '../utils/af_geo.dart';
 import '../utils/strings.dart';
 
 /// City search with debounced autocomplete + saved-city management. Returns the chosen Place.
@@ -9,7 +10,8 @@ class SearchScreen extends StatefulWidget {
   final WeatherApi api;
   final List<Place> saved;
   final Future<void> Function(Place) onRemove;
-  const SearchScreen({super.key, required this.api, required this.saved, required this.onRemove});
+  final Future<void> Function(Place)? onMakeHome;
+  const SearchScreen({super.key, required this.api, required this.saved, required this.onRemove, this.onMakeHome});
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -24,17 +26,14 @@ class _SearchScreenState extends State<SearchScreen> {
   late final List<Place> _saved = [...widget.saved];
   int _seq = 0;
 
-  static const presets = [
-    Place(name: 'Kabul', region: 'Kabul', country: 'Afghanistan', lat: 34.5553, lon: 69.2075),
-    Place(name: 'Kandahar', region: 'Kandahar', country: 'Afghanistan', lat: 31.6133, lon: 65.7101),
-    Place(name: 'Herat', region: 'Herat', country: 'Afghanistan', lat: 34.3482, lon: 62.1997),
-    Place(name: 'Mazar-i-Sharif', region: 'Balkh', country: 'Afghanistan', lat: 36.7090, lon: 67.1109),
-    Place(name: 'Jalalabad', region: 'Nangarhar', country: 'Afghanistan', lat: 34.4265, lon: 70.4515),
-    Place(name: 'Kunduz', region: 'Kunduz', country: 'Afghanistan', lat: 36.7286, lon: 68.8681),
-    Place(name: 'Peshawar', region: 'Khyber Pakhtunkhwa', country: 'Pakistan', lat: 34.0151, lon: 71.5249),
-    Place(name: 'Quetta', region: 'Balochistan', country: 'Pakistan', lat: 30.1798, lon: 66.9750),
-    Place(name: 'Dubai', region: 'Dubai', country: 'UAE', lat: 25.2048, lon: 55.2708),
-    Place(name: 'Istanbul', region: 'Istanbul', country: 'Türkiye', lat: 41.0082, lon: 28.9784),
+  /// Afghan cities in the app language, then a few cities abroad.
+  static List<Place> get presets => [
+    for (final c in AfGeo.cities.take(6))
+      Place(name: c.name(S.lang), country: S.t('mapTitle'), lat: c.lat, lon: c.lon),
+    const Place(name: 'Peshawar', region: 'Khyber Pakhtunkhwa', country: 'Pakistan', lat: 34.0151, lon: 71.5249),
+    const Place(name: 'Quetta', region: 'Balochistan', country: 'Pakistan', lat: 30.1798, lon: 66.9750),
+    const Place(name: 'Dubai', region: 'Dubai', country: 'UAE', lat: 25.2048, lon: 55.2708),
+    const Place(name: 'Istanbul', region: 'Istanbul', country: 'Türkiye', lat: 41.0082, lon: 28.9784),
   ];
 
   void _onChanged(String q) {
@@ -115,22 +114,52 @@ class _SearchScreenState extends State<SearchScreen> {
           )
         ];
       } else {
-        body = _results.map((p) => tile(p)).toList();
+        body = [
+          ..._results.map((p) => tile(p)),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(S.t('osm'), textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF9AA6C8), fontSize: 12)),
+          ),
+        ];
       }
     } else {
       body = [
         header(S.t('cities')),
         ..._saved.map((p) => tile(p,
-            trailing: _saved.length > 1
-                ? IconButton(
-                    tooltip: S.t('remove'),
-                    icon: const Icon(Icons.remove_circle_outline_rounded, color: Color(0xFFD0D8EE)),
-                    onPressed: () async {
-                      await widget.onRemove(p);
-                      if (mounted) setState(() => _saved.remove(p));
-                    },
-                  )
-                : null)),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (_saved.first == p)
+                const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Icon(Icons.star_rounded, color: Color(0xFFFFD54F), size: 28),
+                )
+              else if (widget.onMakeHome != null)
+                IconButton(
+                  tooltip: S.t('makeHome'),
+                  icon: const Icon(Icons.star_border_rounded, color: Color(0xFFD0D8EE), size: 28),
+                  onPressed: () async {
+                    await widget.onMakeHome!(p);
+                    if (mounted) {
+                      setState(() {
+                        _saved.remove(p);
+                        _saved.insert(0, p);
+                      });
+                    }
+                  },
+                ),
+              if (_saved.length > 1)
+                IconButton(
+                  tooltip: S.t('remove'),
+                  icon: const Icon(Icons.remove_circle_outline_rounded, color: Color(0xFFD0D8EE)),
+                  onPressed: () async {
+                    await widget.onRemove(p);
+                    if (mounted) setState(() => _saved.remove(p));
+                  },
+                ),
+            ]))),
+        Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 2, 16, 0),
+          child: Text(S.t('nHomeCity'), style: const TextStyle(color: Color(0xFFB8C2DE), fontSize: 14)),
+        ),
         header(S.t('addCity')),
         ...presets.where((p) => !_saved.contains(p)).map((p) => tile(p)),
       ];

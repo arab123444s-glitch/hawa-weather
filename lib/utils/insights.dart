@@ -1,5 +1,7 @@
+import 'dart:math' show log;
 import 'package:flutter/material.dart';
 import '../models/weather.dart';
+import 'astro.dart';
 import 'strings.dart';
 import 'units.dart';
 import 'wmo.dart';
@@ -200,4 +202,64 @@ class Insights {
     if (diff == 1) return S.t('tomorrow');
     return S.weekday(d);
   }
+
+  // ---- plain-language explanations (feels-like, comfort, trends, sun & moon) ----
+
+  /// Why it feels different from the thermometer.
+  static String feelsReason(Forecast f) {
+    final c = f.current;
+    final d = c.feelsLike - c.temp;
+    if (d <= -2 && c.windSpeed >= 10) return S.t('feelsWind');
+    if (d >= 2 && c.humidity >= 40) return S.t('feelsHumid');
+    if (d <= -2) return S.t('feelsWind');
+    if (d >= 2) return S.t('feelsHumid');
+    return S.t('feelsSame');
+  }
+
+  /// Dew point now (°C): from the forecast when known, else computed.
+  static double dewPoint(Forecast f) {
+    final h = f.hours.isNotEmpty ? f.hours.first : null;
+    if (h != null && (h.dew != 0 || h.pressure != 0)) return h.dew;
+    final t = f.current.temp;
+    final rh = f.current.humidity.clamp(1, 100).toDouble();
+    const a = 17.27, b = 237.7;
+    final g = a * t / (b + t) + log(rh / 100);
+    return b * g / (a - g);
+  }
+
+  /// How the air feels, from the dew point.
+  static String comfort(Forecast f) {
+    final dp = dewPoint(f);
+    if (dp < 5) return S.t('comfDry');
+    if (dp < 13) return S.t('comfOk');
+    if (dp < 17) return S.t('comfSticky');
+    if (dp < 21) return S.t('comfMuggy');
+    return S.t('comfOppressive');
+  }
+
+  /// Pressure over the next three hours: rising, falling or steady.
+  static String? pressureTrend(Forecast f) {
+    final hs = f.hours;
+    if (hs.length < 4 || hs[0].pressure == 0 || hs[3].pressure == 0) return null;
+    final d = hs[3].pressure - hs[0].pressure;
+    if (d >= 1) return S.t('pressRising');
+    if (d <= -1) return S.t('pressFalling');
+    return S.t('pressSteady');
+  }
+
+  /// "Daylight left: 3 h 20 min" or "The sun has set".
+  static String daylightLeft(Forecast f) {
+    final d = f.days.first;
+    final now = f.localNow;
+    if (now.isAfter(d.sunset)) return S.t('sunDown');
+    final from = now.isBefore(d.sunrise) ? d.sunrise : now;
+    final left = d.sunset.difference(from);
+    return S.f('daylightLeft', {
+      'v': S.f('daylightVal', {'h': Units.num0(left.inHours), 'm': Units.num0(left.inMinutes % 60)})
+    });
+  }
+
+  static int moonPhase() => Astro.moonPhase(DateTime.now().toUtc());
+  static double moonLit() => Astro.moonLit(DateTime.now().toUtc());
+  static String moonName() => S.t('moon${moonPhase()}');
 }

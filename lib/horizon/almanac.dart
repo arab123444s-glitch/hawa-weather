@@ -5,7 +5,6 @@ import '../models/weather.dart';
 import '../utils/insights.dart';
 import '../utils/strings.dart';
 import '../utils/units.dart';
-import '../utils/wmo.dart';
 
 /// Paper (day) or ink (night) palette for the almanac.
 class AlmanacPalette {
@@ -45,16 +44,17 @@ class Almanac extends StatelessWidget {
     final h0 = f.hours.first;
 
     final cards = <Widget>[
-      _Card(pal, Icons.thermostat_rounded, S.t('feels'), Units.temp(c.feelsLike), Wmo.text(c.code),
+      _Card(pal, Icons.thermostat_rounded, S.t('feels'), Units.temp(c.feelsLike), Insights.feelsReason(f),
           _Glyph(pal, (cv, s) => _thermo(cv, s, c.feelsLike, pal))),
       _Card(pal, Icons.air_rounded, S.t('wind'), Units.wind(c.windSpeed),
           '${S.f('windFrom', {'d': Insights.windDir(c.windDir)})}\n${S.t('gusts')} ${Units.wind(c.windGusts)}',
           _Compass(pal: pal, deg: c.windDir.toDouble(), speed: c.windSpeed)),
-      _Card(pal, Icons.water_drop_rounded, S.t('humidity'), Units.pct(c.humidity), null,
+      _Card(pal, Icons.water_drop_rounded, S.t('humidity'), Units.pct(c.humidity),
+          '${Insights.comfort(f)}\n${S.t('dewPoint')} ${Units.temp(Insights.dewPoint(f))}',
           _Glyph(pal, (cv, s) => _drop(cv, s, c.humidity / 100, pal))),
       _Card(pal, Icons.wb_sunny_rounded, S.t('uv'), Units.num0(d.uvMax), Insights.uvLabel(d.uvMax),
           _Gauge(pal: pal, value: (d.uvMax / 11).clamp(0, 1), colors: const [Color(0xFF4CAF50), Color(0xFFFFD54F), Color(0xFFFF7043), Color(0xFFAB47BC)])),
-      _Card(pal, Icons.speed_rounded, S.t('pressure'), Units.hPa(c.pressure), null,
+      _Card(pal, Icons.speed_rounded, S.t('pressure'), Units.hPa(c.pressure), Insights.pressureTrend(f),
           _Gauge(pal: pal, value: ((c.pressure - 970) / 70).clamp(0, 1), colors: [pal.soft, pal.accent])),
       _Card(pal, Icons.visibility_rounded, S.t('visibility'), Units.visibility(h0.visibility), null,
           _Glyph(pal, (cv, s) => _eye(cv, s, (h0.visibility / 20000).clamp(0, 1), pal))),
@@ -71,8 +71,12 @@ class Almanac extends StatelessWidget {
           Icons.wb_twilight_rounded,
           S.t('daylight'),
           S.f('daylightVal', {'h': Units.num0(d.daylight.inHours), 'm': Units.num0(d.daylight.inMinutes % 60)}),
-          '${S.t('sunrise')}: ${Units.hm(d.sunrise)}\n${S.t('sunset')}: ${Units.hm(d.sunset)}',
+          '${S.t('sunrise')}: ${Units.hm(d.sunrise)}\n${S.t('sunset')}: ${Units.hm(d.sunset)}\n${Insights.daylightLeft(f)}',
           _Glyph(pal, (cv, s) => _sunPath(cv, s, d, now, pal)),
+          smallValue: true),
+      _Card(pal, Icons.nightlight_round, S.t('moon'), Insights.moonName(),
+          S.f('moonLit', {'p': Units.pct(Insights.moonLit() * 100)}),
+          _Glyph(pal, (cv, s) => _moon(cv, s, Insights.moonPhase(), pal)),
           smallValue: true),
     ];
 
@@ -187,7 +191,8 @@ class Almanac extends StatelessWidget {
             ...grid,
             const SizedBox(height: 12),
             Text(
-              '${S.t('updated')}: ${Units.hm(f.fetchedAt)}  ·  ${S.t('source')}',
+              '${S.t('updated')}: ${Units.hm(f.fetchedAt)}  ·  ${S.t(f.source == 'met' ? 'sourceMet' : 'source')}'
+              '${f.estimated ? '\n${S.t('estNote')}' : ''}',
               style: TextStyle(color: pal.soft, fontSize: 13),
               textAlign: TextAlign.center,
             ),
@@ -361,6 +366,42 @@ void _sunPath(Canvas c, Size s, DayPoint d, DateTime now, AlmanacPalette pal) {
   final a = pi + pi * f;
   final p = Offset(cx + r * cos(a), base + r * sin(a));
   c.drawCircle(p, 6, Paint()..color = const Color(0xFFFFB02E));
+}
+
+/// Moon glyph: lit part grows from the right (waxing) and shrinks to the left (waning).
+void _moon(Canvas c, Size s, int phase, AlmanacPalette pal) {
+  final o = s.center(Offset.zero);
+  final r = s.shortestSide / 2 - 3;
+  c.drawCircle(o, r, Paint()..color = pal.rule);
+  final lit = Paint()..color = const Color(0xFFF3E6B5);
+  if (phase == 0) {
+    c.drawCircle(o, r, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..color = pal.soft);
+    return;
+  }
+  if (phase == 4) {
+    c.drawCircle(o, r, lit);
+    return;
+  }
+  // Terminator as an ellipse: width from the phase.
+  final waxing = phase < 4;
+  final k = [0.0, 0.5, 0.0, -0.5, 0.0, -0.5, 0.0, 0.5][phase]; // ellipse half-width factor
+  final rect = Rect.fromCircle(center: o, radius: r);
+  final half = Path()..addArc(rect, waxing ? -pi / 2 : pi / 2, pi);
+  final ell = Rect.fromCenter(center: o, width: (2 * r * k).abs(), height: 2 * r);
+  final p = Path();
+  if (k > 0) {
+    // crescent: half disc minus ellipse
+    p.addPath(Path.combine(PathOperation.difference, half, Path()..addOval(ell)), Offset.zero);
+  } else if (k < 0) {
+    // gibbous: half disc plus ellipse
+    p.addPath(Path.combine(PathOperation.union, half, Path()..addOval(ell)), Offset.zero);
+  } else {
+    p.addPath(half, Offset.zero);
+  }
+  c.drawPath(p, lit);
 }
 
 class _Gauge extends StatelessWidget {

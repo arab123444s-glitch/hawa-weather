@@ -15,16 +15,51 @@ class Settings {
   /// 24-hour clock; false (default) = 12-hour clock.
   final bool h24;
 
-  const Settings({this.fahrenheit = false, this.mph = false, this.language, this.geoLanguage, this.h24 = false});
+  /// Notifications: morning summary (and its time, minutes after midnight),
+  /// rain/snow alerts, thunderstorm & wind alerts, extreme heat & cold alerts.
+  final bool nMorning;
+  final int morningMin;
+  final bool nRain;
+  final bool nStorm;
+  final bool nExtreme;
 
-  Settings copyWith(
-          {bool? fahrenheit, bool? mph, String? language, bool systemLanguage = false, String? geoLanguage, bool? h24}) =>
+  const Settings({
+    this.fahrenheit = false,
+    this.mph = false,
+    this.language,
+    this.geoLanguage,
+    this.h24 = false,
+    this.nMorning = true,
+    this.morningMin = 420,
+    this.nRain = true,
+    this.nStorm = true,
+    this.nExtreme = true,
+  });
+
+  Settings copyWith({
+    bool? fahrenheit,
+    bool? mph,
+    String? language,
+    bool systemLanguage = false,
+    String? geoLanguage,
+    bool? h24,
+    bool? nMorning,
+    int? morningMin,
+    bool? nRain,
+    bool? nStorm,
+    bool? nExtreme,
+  }) =>
       Settings(
         fahrenheit: fahrenheit ?? this.fahrenheit,
         mph: mph ?? this.mph,
         language: systemLanguage ? null : (language ?? this.language),
         geoLanguage: geoLanguage ?? this.geoLanguage,
         h24: h24 ?? this.h24,
+        nMorning: nMorning ?? this.nMorning,
+        morningMin: morningMin ?? this.morningMin,
+        nRain: nRain ?? this.nRain,
+        nStorm: nStorm ?? this.nStorm,
+        nExtreme: nExtreme ?? this.nExtreme,
       );
 }
 
@@ -69,6 +104,11 @@ class Storage {
       language: (lang == null || lang.isEmpty) ? null : lang,
       geoLanguage: p.getString(_kGeoLang),
       h24: p.getBool(_kH24) ?? false,
+      nMorning: p.getBool('nMorning') ?? true,
+      morningMin: (p.getInt('morningMin') ?? 420).clamp(0, 1439),
+      nRain: p.getBool('nRain') ?? true,
+      nStorm: p.getBool('nStorm') ?? true,
+      nExtreme: p.getBool('nExtreme') ?? true,
     );
   }
 
@@ -78,6 +118,11 @@ class Storage {
     await p.setBool(_kMph, s.mph);
     await p.remove(_kEn);
     await p.setBool(_kH24, s.h24);
+    await p.setBool('nMorning', s.nMorning);
+    await p.setInt('morningMin', s.morningMin);
+    await p.setBool('nRain', s.nRain);
+    await p.setBool('nStorm', s.nStorm);
+    await p.setBool('nExtreme', s.nExtreme);
     if (s.geoLanguage != null) await p.setString(_kGeoLang, s.geoLanguage!);
     if (s.language == null) {
       await p.remove(_kLang);

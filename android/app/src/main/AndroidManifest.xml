@@ -37,11 +37,17 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
-        <receiver android:name=".HawaWidgetProvider" android:exported="true">
+        <receiver android:name=".HawaWidgetProvider" android:exported="true" android:label="@string/widget_small">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/hawa_widget_info"/>
+        </receiver>
+        <receiver android:name=".HawaWidgetMediumProvider" android:exported="true" android:label="@string/widget_medium">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/hawa_widget_medium_info"/>
         </receiver>
         <meta-data android:name="com.startapp.sdk.APPLICATION_ID" android:value="211616401"/>
         <meta-data android:name="com.startapp.sdk.RETURN_ADS_ENABLED" android:value="false"/>
