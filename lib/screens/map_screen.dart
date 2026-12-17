@@ -293,21 +293,31 @@ class _MapPainter extends CustomPainter {
           ..strokeJoin = StrokeJoin.round
           ..color = const Color(0xFF8FB4FF));
 
-    for (final p in pts) {
-      final c = proj.of(p.city.lat, p.city.lon);
+    final r = (size.width / 30).clamp(11.0, 18.0);
+    // Markers: the big cities last, so they sit on top.
+    final order = [...pts]..sort((a, b) => _rank(b.city.key).compareTo(_rank(a.city.key)));
+    final centers = {for (final p in pts) p.city.key: proj.of(p.city.lat, p.city.lon)};
+    for (final p in order) {
+      final c = centers[p.city.key]!;
       final v = value(p);
-      final col = tempColor(v);
-      final r = size.width < 380 ? 15.0 : 18.0;
       canvas.drawCircle(c, r + 2, Paint()..color = const Color(0xCC0B1030));
-      canvas.drawCircle(c, r, Paint()..color = col);
+      canvas.drawCircle(c, r, Paint()..color = tempColor(v));
       final t = TextPainter(
         text: TextSpan(
           text: Units.tempRaw(v),
-          style: TextStyle(color: const Color(0xFF0B1030), fontSize: r * 0.78, fontWeight: FontWeight.w900),
+          style: TextStyle(color: const Color(0xFF0B1030), fontSize: r * 0.8, fontWeight: FontWeight.w900),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
       t.paint(canvas, c - Offset(t.width / 2, t.height / 2));
+    }
+    // Names: most important first; a name that would cover another marker or
+    // name is moved around the marker, or left out (the list below has all).
+    final taken = <Rect>[for (final c in centers.values) Rect.fromCircle(center: c, radius: r + 1)];
+    final byRank = [...pts]..sort((a, b) => _rank(a.city.key).compareTo(_rank(b.city.key)));
+    for (final p in byRank) {
+      final c = centers[p.city.key]!;
+      final own = Rect.fromCircle(center: c, radius: r + 1);
       final n = TextPainter(
         text: TextSpan(
           text: p.city.name(lang),
@@ -321,8 +331,28 @@ class _MapPainter extends CustomPainter {
         textDirection: S.rtl ? TextDirection.rtl : TextDirection.ltr,
         maxLines: 1,
       )..layout(maxWidth: 110);
-      n.paint(canvas, c + Offset(-n.width / 2, r + 1));
+      final w = n.width, h = n.height;
+      final candidates = [
+        Offset(c.dx - w / 2, c.dy + r + 1),
+        Offset(c.dx - w / 2, c.dy - r - h - 1),
+        Offset(c.dx + r + 3, c.dy - h / 2),
+        Offset(c.dx - r - 3 - w, c.dy - h / 2),
+      ];
+      for (final o in candidates) {
+        final rect = Rect.fromLTWH(o.dx, o.dy, w, h);
+        if (rect.left < 0 || rect.right > size.width || rect.top < 0 || rect.bottom > size.height) continue;
+        if (taken.any((t) => t != own && t.overlaps(rect))) continue;
+        n.paint(canvas, o);
+        taken.add(rect);
+        break;
+      }
     }
+  }
+
+  static const _priority = ['kabul', 'kandahar', 'herat', 'mazar', 'jalalabad', 'kunduz', 'ghazni', 'bamyan'];
+  static int _rank(String key) {
+    final i = _priority.indexOf(key);
+    return i < 0 ? 99 : i;
   }
 
   @override
