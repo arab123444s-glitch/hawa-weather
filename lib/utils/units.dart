@@ -16,7 +16,10 @@ class Units {
   static const _pdi = '\u2069';
 
   /// Wrap a fragment so it always reads left-to-right, even inside RTL text.
-  static String ltr(String s) => '$_lri$s$_pdi';
+  /// LRM marks inside the isolate keep "-3°" in order even where a text engine
+  /// does not support isolates (seen on Flutter web).
+  static String ltr(String s) => '$_lri$_lrm$s$_lrm$_pdi';
+  static const _lrm = '\u200E';
 
   /// Replace Persian/Arabic-Indic/Devanagari digits with Latin 0-9.
   static String latin(String s) {
