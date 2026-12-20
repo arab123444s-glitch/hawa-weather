@@ -182,6 +182,22 @@ class Background {
     }
   }
 
+  /// One short plain line for the widgets: thunder soon, rain/snow around a time, or dry.
+  static String hint(Forecast f) {
+    final hs = f.hours.take(12).toList();
+    if (hs.take(6).any((h) => Wmo.isThunder(h.code))) return S.t('wStorm');
+    final wet = hs.indexWhere((h) => h.rainChance >= 50 || h.rain >= 0.3);
+    if (wet < 0) return S.t('wDry');
+    final h = hs[wet];
+    final snow = Wmo.sky(h.code) == Sky.snow;
+    if (wet == 0) {
+      final n = Insights.nowcastText(f);
+      if (n.isNotEmpty) return n;
+      return Wmo.text(h.code);
+    }
+    return S.f(snow ? 'wSnowAt' : 'wRainAt', {'h': Units.hour(h.time)});
+  }
+
   /// Push the latest forecast to both home-screen widgets (small 2×2, medium 4×2).
   static Future<void> updateWidget(Forecast f) async {
     if (!isMobile) return;
@@ -193,7 +209,8 @@ class Background {
         'city': '${f.place.display} ★',
         'temp': Units.tempRaw(c.temp),
         'cond': Wmo.text(c.code),
-        'hilo': '↑${Units.temp(d.max)}  ↓${Units.temp(d.min)}',
+        'hilo': '${S.t('high')} ${Units.temp(d.max)} · ${S.t('low')} ${Units.temp(d.min)}',
+        'hint': hint(f),
         'rain': '💧 ${S.f('widgetRain', {'p': Units.pct(nextRain)})}',
         'feels': '${S.t('feels')} ${Units.temp(c.feelsLike)}',
         'updated': Units.hm(f.fetchedAt),

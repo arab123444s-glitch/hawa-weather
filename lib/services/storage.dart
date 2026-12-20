@@ -23,6 +23,9 @@ class Settings {
   final bool nStorm;
   final bool nExtreme;
 
+  /// Sky background reacts to phone tilt (subtle parallax).
+  final bool motion;
+
   const Settings({
     this.fahrenheit = false,
     this.mph = false,
@@ -34,6 +37,7 @@ class Settings {
     this.nRain = true,
     this.nStorm = true,
     this.nExtreme = true,
+    this.motion = true,
   });
 
   Settings copyWith({
@@ -48,6 +52,7 @@ class Settings {
     bool? nRain,
     bool? nStorm,
     bool? nExtreme,
+    bool? motion,
   }) =>
       Settings(
         fahrenheit: fahrenheit ?? this.fahrenheit,
@@ -60,6 +65,7 @@ class Settings {
         nRain: nRain ?? this.nRain,
         nStorm: nStorm ?? this.nStorm,
         nExtreme: nExtreme ?? this.nExtreme,
+        motion: motion ?? this.motion,
       );
 }
 
@@ -109,6 +115,7 @@ class Storage {
       nRain: p.getBool('nRain') ?? true,
       nStorm: p.getBool('nStorm') ?? true,
       nExtreme: p.getBool('nExtreme') ?? true,
+      motion: p.getBool('motion') ?? true,
     );
   }
 
@@ -123,6 +130,7 @@ class Storage {
     await p.setBool('nRain', s.nRain);
     await p.setBool('nStorm', s.nStorm);
     await p.setBool('nExtreme', s.nExtreme);
+    await p.setBool('motion', s.motion);
     if (s.geoLanguage != null) await p.setString(_kGeoLang, s.geoLanguage!);
     if (s.language == null) {
       await p.remove(_kLang);

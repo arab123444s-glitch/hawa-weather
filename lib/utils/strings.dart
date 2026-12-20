@@ -12,12 +12,21 @@ import '../l10n/strings_ru.dart';
 import '../l10n/strings_tr.dart';
 import '../l10n/strings_ur.dart';
 import '../l10n/strings_zh.dart';
+import '../l10n/strings_uz.dart';
+import '../l10n/strings_tk.dart';
+import '../l10n/strings_pt.dart';
+import '../l10n/strings_it.dart';
+import '../l10n/strings_id.dart';
+import '../l10n/strings_ja.dart';
+import '../l10n/strings_ko.dart';
+import '../l10n/strings_bn.dart';
 
 /// Map-based i18n for 12 languages. `S.lang` is the active language code.
 class S {
   static String lang = 'en';
 
-  static const supported = ['ps', 'fa', 'en', 'ar', 'ur', 'tr', 'ru', 'es', 'fr', 'de', 'zh', 'hi'];
+  static const supported = ['ps', 'fa', 'en', 'ar', 'ur', 'tr', 'ru', 'es', 'fr', 'de', 'zh', 'hi',
+    'uz', 'tk', 'pt', 'it', 'id', 'ja', 'ko', 'bn'];
 
   /// Native names for the language picker.
   static const names = {
@@ -33,6 +42,14 @@ class S {
     'de': 'Deutsch',
     'zh': '简体中文',
     'hi': 'हिन्दी',
+    'uz': 'Oʻzbekcha',
+    'tk': 'Türkmençe',
+    'pt': 'Português',
+    'it': 'Italiano',
+    'id': 'Bahasa Indonesia',
+    'ja': '日本語',
+    'ko': '한국어',
+    'bn': 'বাংলা',
   };
 
   static const Map<String, Map<String, String>> _all = {
@@ -48,6 +65,14 @@ class S {
     'de': deStrings,
     'zh': zhStrings,
     'hi': hiStrings,
+    'uz': uzStrings,
+    'tk': tkStrings,
+    'pt': ptStrings,
+    'it': itStrings,
+    'id': idStrings,
+    'ja': jaStrings,
+    'ko': koStrings,
+    'bn': bnStrings,
   };
 
   static bool get rtl => isRtl(lang);
@@ -81,6 +106,9 @@ class S {
         if (supported.contains(c)) return c;
         if (c == 'prs') return 'fa'; // Dari
         if (c == 'pus' || c == 'pbt') return 'ps';
+        if (c == 'in') return 'id'; // old Indonesian code
+        if (c == 'uzb') return 'uz';
+        if (c == 'tuk') return 'tk';
       }
     } catch (_) {}
     return 'en';
@@ -113,6 +141,22 @@ class S {
         return 'ar';
       case 'TR':
         return 'tr';
+      case 'UZ':
+        return 'uz';
+      case 'TM':
+        return 'tk';
+      case 'BR': case 'PT': case 'AO': case 'MZ': case 'CV': case 'GW': case 'ST': case 'TL':
+        return 'pt';
+      case 'IT': case 'SM': case 'VA':
+        return 'it';
+      case 'ID':
+        return 'id';
+      case 'JP':
+        return 'ja';
+      case 'KR':
+        return 'ko';
+      case 'BD':
+        return 'bn';
       case 'RU': case 'BY': case 'KZ': case 'KG':
         return 'ru';
       case 'ES': case 'MX': case 'AR': case 'CO': case 'PE': case 'VE': case 'CL': case 'EC': case 'GT':

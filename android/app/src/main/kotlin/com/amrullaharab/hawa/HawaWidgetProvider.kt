@@ -43,8 +43,9 @@ object HawaWidgets {
             setTextViewText(R.id.w_temp, data.getString("temp", "--°"))
             setTextViewText(R.id.w_cond, data.getString("cond", ""))
             setTextViewText(R.id.w_hilo, data.getString("hilo", ""))
-            setTextViewText(R.id.w_rain, data.getString("rain", ""))
+            setTextViewText(R.id.w_hint, data.getString("hint", data.getString("rain", "")))
             if (withHours) {
+                setTextViewText(R.id.w_updated, data.getString("updated", ""))
                 val times = intArrayOf(R.id.h0_time, R.id.h1_time, R.id.h2_time, R.id.h3_time, R.id.h4_time)
                 val icons = intArrayOf(R.id.h0_icon, R.id.h1_icon, R.id.h2_icon, R.id.h3_icon, R.id.h4_icon)
                 val temps = intArrayOf(R.id.h0_temp, R.id.h1_temp, R.id.h2_temp, R.id.h3_temp, R.id.h4_temp)
@@ -64,7 +65,7 @@ object HawaWidgets {
         }
 }
 
-/** Small widget (2×2): home city ★, icon + temperature, condition, high/low, rain chance. */
+/** Small widget (2×2): home city ★, big temperature + icon, condition, high/low and a plain hint (e.g. rain soon). */
 class HawaWidgetProvider : HomeWidgetProvider() {
     override fun onUpdate(
         context: Context,
@@ -78,7 +79,7 @@ class HawaWidgetProvider : HomeWidgetProvider() {
     }
 }
 
-/** Medium widget (4×2): the same plus the next hours. */
+/** Medium widget (4×2): the same plus the next hours and the time of the last update. */
 class HawaWidgetMediumProvider : HomeWidgetProvider() {
     override fun onUpdate(
         context: Context,

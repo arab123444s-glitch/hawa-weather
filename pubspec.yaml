@@ -1,7 +1,7 @@
 name: hawa
 description: "Hawa Weather - live sky, forecasts and alerts. Open-source cross-platform weather app."
 publish_to: 'none'
-version: 5.0.0+6
+version: 1.0.0+7
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -19,6 +19,7 @@ dependencies:
   workmanager: any
   home_widget: any
   startapp_sdk: ^1.0.1
+  sensors_plus: ^7.1.1
 
 dev_dependencies:
   flutter_test:
@@ -31,6 +32,21 @@ flutter:
   uses-material-design: true
   assets:
     - assets/brand/logo.png
+  # Vazirmatn (SIL OFL 1.1, github.com/rastikerdar/vazirmatn v33.003): Pashto/Dari/Arabic/Urdu
+  # script incl. ښ ټ ډ ړ ږ ګ ڼ ۍ ې ئ; also used for the big temperature digits.
+  fonts:
+    - family: Vazirmatn
+      fonts:
+        - asset: assets/fonts/Vazirmatn-ExtraLight.ttf
+          weight: 200
+        - asset: assets/fonts/Vazirmatn-Light.ttf
+          weight: 300
+        - asset: assets/fonts/Vazirmatn-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Vazirmatn-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Vazirmatn-Bold.ttf
+          weight: 700
 
 # `dart run flutter_launcher_icons`
 flutter_launcher_icons:

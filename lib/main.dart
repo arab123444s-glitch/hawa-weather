@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'screens/home_screen.dart';
 import 'services/background.dart';
@@ -55,7 +54,6 @@ class HawaApp extends StatefulWidget {
 
 class _HawaAppState extends State<HawaApp> {
   late Settings _s = widget.settings;
-  bool _day = true;
 
   void _update(Settings s) {
     setState(() {
@@ -65,10 +63,13 @@ class _HawaAppState extends State<HawaApp> {
     Storage().saveSettings(s);
   }
 
-  ThemeData _theme(Brightness b) => ThemeData(
+  ThemeData _theme() => ThemeData(
         useMaterial3: true,
-        brightness: b,
+        brightness: Brightness.dark,
         colorSchemeSeed: const Color(0xFF245CFF),
+        // Vazirmatn for Pashto/Dari/Arabic/Urdu (all Pashto letters); system fonts elsewhere
+        // (CJK, Bengali, Devanagari fall back to the platform's fonts).
+        fontFamily: S.rtl ? 'Vazirmatn' : null,
         snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
         pageTransitionsTheme: const PageTransitionsTheme(builders: {
           TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
@@ -83,21 +84,16 @@ class _HawaAppState extends State<HawaApp> {
       locale: S.locale,
       supportedLocales: S.locales,
       localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        MaterialFallbackDelegate(),
+        WidgetsFallbackDelegate(),
         CupertinoFallbackDelegate(),
       ],
-      theme: _theme(Brightness.light),
-      darkTheme: _theme(Brightness.dark),
-      themeMode: _day ? ThemeMode.light : ThemeMode.dark,
+      theme: _theme(),
       home: IntroReveal(
         child: HomeScreen(
           boot: widget.boot,
           settings: _s,
           onSettings: _update,
-          onSkyDay: (d) {
-            if (d != _day && mounted) setState(() => _day = d);
-          },
         ),
       ),
     );

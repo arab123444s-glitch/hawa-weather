@@ -1,4 +1,3 @@
-import 'strings.dart';
 
 /// Unit and time formatting.
 ///
@@ -68,16 +67,14 @@ class Units {
 
   static String _two(int v) => v.toString().padLeft(2, '0');
 
-  /// Localized AM/PM marker.
-  static String marker(DateTime t) => S.t(t.hour < 12 ? 'am' : 'pm');
+  /// AM/PM marker: always English Latin "AM"/"PM" in every language (user rule).
+  static String marker(DateTime t) => t.hour < 12 ? 'AM' : 'PM';
 
   static int _h12(int h) => h % 12 == 0 ? 12 : h % 12;
 
   /// Joins the number part and the AM/PM marker in the order each language reads it.
   static String _withMarker(String number, DateTime t) {
-    final m = marker(t);
-    if (S.lang == 'zh') return '$m${ltr(number)}';
-    return '${ltr(number)} $m';
+    return ltr('$number ${marker(t)}');
   }
 
   /// Hour and minute: "3:05 PM" / "15:05". Safe inside RTL text.
