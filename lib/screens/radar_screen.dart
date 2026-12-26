@@ -329,11 +329,12 @@ class _RadarScreenState extends State<RadarScreen> {
   }
 
   /// RainViewer "Universal Blue" (colour scheme 2, requested in [_url]) from its
-  /// colour table: 15 dBZ light blue → 30 dark blue → 35 yellow → 45 orange-red
+  /// colour table: 10 dBZ beige drizzle → 15 light blue → 30 dark blue → 35 yellow → 45 orange-red
   /// → 50 red → 60 pink. Always drawn left → right with "light" under the blue end,
   /// also in RTL languages, so colours and words never swap.
   static const _scale = [
-    Color(0xFF88DDEE), // 15 dBZ drizzle
+    Color(0xFFCEC087), // 10 dBZ drizzle (beige, see-through on the map)
+    Color(0xFF88DDEE), // 15 light rain
     Color(0xFF00A3E0), // 20
     Color(0xFF005588), // 30
     Color(0xFFFFEE00), // 35
