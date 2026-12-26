@@ -7,7 +7,7 @@ import '../utils/units.dart';
 import '../utils/wmo.dart';
 import 'storage.dart';
 
-enum AlertType { precip, storm, wind, heat, cold }
+enum AlertType { precip, storm, wind, heat, cold, precipStop, colder }
 
 class WeatherAlert {
   final AlertType type;
@@ -16,12 +16,17 @@ class WeatherAlert {
 
   /// When the event ends (device clock).
   final DateTime end;
-  WeatherAlert(this.type, this.title, this.body, this.end);
+
+  /// Emoji shown before the title.
+  final String emoji;
+  WeatherAlert(this.type, this.title, this.body, this.end, {this.emoji = '⚠️'});
 }
 
 /// Looks at the coming hours and decides which notifications are worth sending:
-/// rain/snow starting within ~3 h, thunderstorms and strong wind within 6 h,
-/// extreme heat (≥ 40°) or cold (≤ −10°) within 24 h. Each event is sent once.
+/// rain/snow starting within ~1 h (15-minute nowcast + hourly), rain/snow
+/// stopping within ~1 h, thunderstorms and strong wind within 6 h, extreme heat
+/// (≥ 40°) or cold (≤ −10°) within 24 h, and a big drop (≥ 8°) in tomorrow's
+/// high. Each event is sent once (memory shared with the background worker).
 class AlertEngine {
   static const _memKey = 'alertMemory';
 
@@ -38,31 +43,43 @@ class AlertEngine {
     List<HourPoint> within(int h) => hs.where((x) => x.time.isBefore(localNow.add(Duration(hours: h)))).toList();
 
     if (s.nRain) {
-      final first = hs.indexWhere((h) => _wet(h) && h.time.isBefore(localNow.add(const Duration(hours: 3))));
-      if (first >= 0) {
-        var last = first;
-        for (int i = first + 1; i < hs.length && i - first < 12; i++) {
-          if (_wet(hs[i]) || (i + 1 < hs.length && _wet(hs[i + 1]))) {
-            if (_wet(hs[i])) last = i;
-          } else {
+      final n = f.nowcast; // 15-minute steps from now
+      final wetNow = f.current.precipitation >= 0.1 || (n.isNotEmpty && n.first >= 0.1);
+      final soon = localNow.add(const Duration(minutes: 75));
+      final first = hs.indexWhere((h) => _wet(h) && h.time.isBefore(soon));
+      final ncStart = n.indexWhere((v) => v >= 0.1);
+      if (!wetNow && (first >= 0 || (ncStart > 0 && ncStart <= 4))) {
+        final i0 = first >= 0 ? first : 0;
+        var last = i0;
+        for (int i = i0 + 1; i < hs.length && i - i0 < 12; i++) {
+          if (_wet(hs[i])) {
+            last = i;
+          } else if (!(i + 1 < hs.length && _wet(hs[i + 1]))) {
             break;
           }
         }
-        final spell = hs.sublist(first, last + 1);
+        final spell = hs.sublist(i0, last + 1);
         final total = spell.fold<double>(0, (a, h) => a + h.rain);
-        final peak = spell.reduce((a, b) => (a.rain + Wmo.intensity(a.code) * .01) >= (b.rain + Wmo.intensity(b.code) * .01) ? a : b);
-        final kind = (peak.code == 68 || peak.code == 69)
-            ? 'Sleet'
-            : Wmo.sky(peak.code) == Sky.snow
-                ? 'Snow'
-                : 'Rain';
-        final started = first == 0 && f.current.precipitation >= 0.1;
-        var body = started
-            ? S.f('alPrecipNow', {'place': place})
-            : S.f('alPrecipStart', {'place': place, 't': Units.hm(hs[first].time)});
+        final kind = _kind(spell);
+        final start = ncStart > 0
+            ? f.nowcastStart.add(Duration(minutes: 15 * ncStart))
+            : (hs[i0].time.isBefore(localNow) ? localNow : hs[i0].time);
+        var body = S.f('alPrecipStart', {'place': place, 't': Units.hm(start)});
         if (total >= 0.1) body = '$body ${S.f('alAmount', {'v': Units.mm(total)})}';
         out.add(WeatherAlert(AlertType.precip, S.t('al${kind}Title'), body,
-            dev(hs[last].time.add(const Duration(hours: 1)))));
+            dev(hs[last].time.add(const Duration(hours: 1))),
+            emoji: kind == 'Rain' ? '🌧️' : '🌨️'));
+      } else if (wetNow) {
+        // Stopping within ~1 hour and staying dry for a while.
+        final dry = n.indexWhere((v) => v < 0.05);
+        final staysDry = dry > 0 && n.skip(dry).every((v) => v < 0.05) && hs.skip(1).take(2).every((h) => !_wet(h));
+        if (dry > 0 && dry <= 4 && staysDry) {
+          final at = f.nowcastStart.add(Duration(minutes: 15 * dry));
+          final snow = Wmo.sky(f.current.code) == Sky.snow;
+          out.add(WeatherAlert(AlertType.precipStop, S.t(snow ? 'evSnowStopTitle' : 'evStopTitle'),
+              S.f('evStopBody', {'place': place, 't': Units.hm(at)}), dev(at.add(const Duration(hours: 3))),
+              emoji: '🌤️'));
+        }
       }
     }
 
@@ -72,7 +89,8 @@ class AlertEngine {
       if (storm.isNotEmpty) {
         out.add(WeatherAlert(AlertType.storm, S.t('alStormTitle'),
             S.f('alStormBody', {'place': place, 't': Units.hm(storm.first.time)}),
-            dev(storm.last.time.add(const Duration(hours: 1)))));
+            dev(storm.last.time.add(const Duration(hours: 1))),
+            emoji: '⛈️'));
       }
       final windy = six.where((h) => h.gust >= 60 || h.wind >= 45).toList();
       if (windy.isNotEmpty) {
@@ -84,7 +102,8 @@ class AlertEngine {
             S.t('alWindTitle'),
             S.f(gusty ? 'alGustBody' : 'alWindBodyN',
                 {'place': place, 'v': Units.wind(gusty ? gustMax : windMax), 't': Units.hm(windy.first.time)}),
-            dev(windy.last.time.add(const Duration(hours: 1)))));
+            dev(windy.last.time.add(const Duration(hours: 1))),
+            emoji: '💨'));
       }
     }
 
@@ -95,23 +114,42 @@ class AlertEngine {
         final peak = hot.reduce((a, b) => a.temp >= b.temp ? a : b);
         out.add(WeatherAlert(AlertType.heat, S.t('alHeatTitle'),
             S.f('alHeatBody', {'place': place, 'v': Units.temp(peak.temp), 't': Units.hm(peak.time)}),
-            dev(hot.last.time.add(const Duration(hours: 1)))));
+            dev(hot.last.time.add(const Duration(hours: 1))),
+            emoji: '🔥'));
       }
       final cold = day.where((h) => h.temp <= -10).toList();
       if (cold.isNotEmpty) {
         final low = cold.reduce((a, b) => a.temp <= b.temp ? a : b);
         out.add(WeatherAlert(AlertType.cold, S.t('alColdTitle'),
             S.f('alColdBody', {'place': place, 'v': Units.temp(low.temp), 't': Units.hm(low.time)}),
-            dev(cold.last.time.add(const Duration(hours: 1)))));
+            dev(cold.last.time.add(const Duration(hours: 1))),
+            emoji: '🥶'));
+      }
+      // Cold front: tomorrow's high much lower than today's.
+      if (f.days.length >= 2 && f.days[0].max - f.days[1].max >= 8) {
+        final a = f.days[0].max, b = f.days[1].max;
+        out.add(WeatherAlert(AlertType.colder, S.t('evColderTitle'),
+            S.f('evColderBody', {'place': place, 'a': Units.temp(a), 'b': Units.temp(b)}),
+            dev(DateTime(f.days[1].date.year, f.days[1].date.month, f.days[1].date.day, 23)),
+            emoji: '🌡️'));
       }
     }
     return out;
   }
 
+  static String _kind(List<HourPoint> spell) {
+    final peak = spell.reduce((a, b) => (a.rain + Wmo.intensity(a.code) * .01) >= (b.rain + Wmo.intensity(b.code) * .01) ? a : b);
+    if (peak.code == 68 || peak.code == 69) return 'Sleet';
+    return Wmo.sky(peak.code) == Sky.snow ? 'Snow' : 'Rain';
+  }
+
   static Duration _cooldown(AlertType t) {
     switch (t) {
       case AlertType.precip:
+      case AlertType.precipStop:
         return const Duration(hours: 4);
+      case AlertType.colder:
+        return const Duration(hours: 20);
       case AlertType.storm:
       case AlertType.wind:
         return const Duration(hours: 6);
@@ -124,6 +162,7 @@ class AlertEngine {
   /// Keeps only alerts for events not notified yet, and remembers them.
   static Future<List<WeatherAlert>> fresh(List<WeatherAlert> alerts) async {
     final p = await SharedPreferences.getInstance();
+    await p.reload(); // the app and the background worker share this memory
     Map<String, dynamic> mem;
     try {
       mem = jsonDecode(p.getString(_memKey) ?? '{}') as Map<String, dynamic>;

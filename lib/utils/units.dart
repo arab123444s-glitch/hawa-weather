@@ -66,6 +66,14 @@ class Units {
   static String mm(double v) => ltr('${v < 10 ? v.toStringAsFixed(1) : v.round()} mm');
   static String num0(num v) => ltr('${v.round()}');
 
+  /// Short age with English units (user rule): "35 min", "2 h", "3 d".
+  static String ago(Duration d) {
+    final m = d.inMinutes;
+    if (m < 60) return ltr('${m < 1 ? 1 : m} min');
+    if (m < 48 * 60) return ltr('${(m / 60).floor()} h');
+    return ltr('${d.inDays} d');
+  }
+
   // ---- time ----
 
   static String _two(int v) => v.toString().padLeft(2, '0');

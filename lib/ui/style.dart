@@ -66,7 +66,12 @@ class GlassCard extends StatelessWidget {
       height: height,
       padding: padding,
       decoration: BoxDecoration(
-        color: Hw.card,
+        // Soft "glass": a light sheen at the top fading down, thin bright edge.
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0x26FFFFFF), Color(0x14FFFFFF)],
+        ),
         borderRadius: BorderRadius.circular(26),
         border: Border.all(color: Hw.border),
       ),

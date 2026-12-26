@@ -89,6 +89,9 @@ class _HawaAppState extends State<HawaApp> {
         CupertinoFallbackDelegate(),
       ],
       theme: _theme(),
+      // Respect the phone's text size, within limits the layouts are built for.
+      builder: (context, child) =>
+          MediaQuery.withClampedTextScaling(minScaleFactor: 0.9, maxScaleFactor: 1.35, child: child!),
       home: IntroReveal(
         child: HomeScreen(
           boot: widget.boot,

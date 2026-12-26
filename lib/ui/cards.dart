@@ -63,7 +63,7 @@ class _HourlyCardState extends State<HourlyCard> {
               Text(timeLabel, maxLines: 1, overflow: TextOverflow.ellipsis, style: Hw.t(14, c: Hw.faint)),
             ]),
           ),
-          Text(Units.tempRaw(h.temp), style: Hw.num(36, w: FontWeight.w300)),
+          Text(Units.tempRaw(h.temp), textDirection: TextDirection.ltr, style: Hw.num(36, w: FontWeight.w300)),
           const SizedBox(width: 12),
           Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
             Row(mainAxisSize: MainAxisSize.min, children: [
@@ -303,7 +303,7 @@ class _DaysCardState extends State<DaysCard> {
               ),
               SizedBox(
                 width: 36,
-                child: Text(Units.tempRaw(d.min),
+                child: Text(Units.tempRaw(d.min), textDirection: TextDirection.ltr,
                     textAlign: TextAlign.center, style: Hw.num(17, c: Hw.faint, w: FontWeight.w400)),
               ),
               Expanded(
@@ -314,7 +314,7 @@ class _DaysCardState extends State<DaysCard> {
               ),
               SizedBox(
                 width: 40,
-                child: Text(Units.tempRaw(d.max),
+                child: Text(Units.tempRaw(d.max), textDirection: TextDirection.ltr,
                     textAlign: TextAlign.center, style: Hw.num(17, w: FontWeight.w600)),
               ),
             ]),
@@ -777,7 +777,7 @@ class FeelsTile extends StatelessWidget {
         Expanded(
           child: Align(
             alignment: AlignmentDirectional.centerEnd,
-            child: FittedBox(child: Text(Units.tempRaw(c.feelsLike), style: Hw.num(44, w: FontWeight.w300))),
+            child: FittedBox(child: Text(Units.tempRaw(c.feelsLike), textDirection: TextDirection.ltr, style: Hw.num(44, w: FontWeight.w300))),
           ),
         ),
         SizedBox(
@@ -1125,6 +1125,45 @@ class MapCard extends StatelessWidget {
           ]),
         ),
         const Icon(Icons.chevron_right_rounded, color: Hw.soft, size: 30), // mirrors itself in RTL
+      ]),
+    );
+  }
+}
+
+
+/// Button card that opens the rain radar.
+class RadarCard extends StatelessWidget {
+  final VoidCallback onTap;
+  final bool wet;
+  const RadarCard({super.key, required this.onTap, this.wet = false});
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      onTap: onTap,
+      child: Row(children: [
+        Container(
+          width: 52,
+          height: 52,
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(colors: [Color(0xFF2F7BFF), Color(0xFF39C6E8)]),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: const Icon(Icons.radar_rounded, color: Colors.white, size: 30),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Flexible(child: Text(S.t('radar'), style: Hw.t(17, w: FontWeight.w700))),
+              if (wet) ...[
+                const SizedBox(width: 8),
+                Container(width: 8, height: 8, decoration: const BoxDecoration(color: Hw.rain, shape: BoxShape.circle)),
+              ],
+            ]),
+            Text(S.t('radarSub'), style: Hw.t(13.5, c: Hw.soft)),
+          ]),
+        ),
+        const Icon(Icons.chevron_right_rounded, color: Hw.soft, size: 30),
       ]),
     );
   }

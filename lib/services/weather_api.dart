@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/weather.dart';
 import '../utils/af_geo.dart';
 import '../utils/strings.dart';
+import 'blend.dart';
 import 'met_api.dart';
 import 'storage.dart';
 
@@ -138,13 +139,13 @@ class WeatherApi {
 
   /// Raw forecast + air-quality JSON (air may be null).
   Future<(Map<String, dynamic>, Map<String, dynamic>?)> fetchRaw(Place p) async {
-    final fUri = Uri.https(_forecastHost, '/v1/forecast', {
+    final params = {
       'latitude': '${p.lat}',
       'longitude': '${p.lon}',
       'current': 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,'
           'precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,'
           'wind_direction_10m,wind_gusts_10m',
-      'minutely_15': 'precipitation',
+      'minutely_15': 'precipitation,temperature_2m,weather_code',
       'hourly': 'temperature_2m,apparent_temperature,precipitation_probability,precipitation,'
           'weather_code,wind_speed_10m,wind_direction_10m,uv_index,visibility,cloud_cover,'
           'relative_humidity_2m,is_day,pressure_msl,dew_point_2m,wind_gusts_10m',
@@ -152,7 +153,11 @@ class WeatherApi {
           'precipitation_probability_max,sunrise,sunset,uv_index_max,wind_speed_10m_max',
       'timezone': 'auto',
       'forecast_days': '10',
-    });
+    };
+    // Several models in one call (ECMWF, GFS, ICON, GEM, Météo-France + best_match),
+    // blended to the per-hour median (see Blend). One model if that call fails.
+    final multiUri = Uri.https(_forecastHost, '/v1/forecast', {...params, 'models': Blend.models.join(',')});
+    final fUri = Uri.https(_forecastHost, '/v1/forecast', params);
     final aUri = Uri.https(_airHost, '/v1/air-quality', {
       'latitude': '${p.lat}',
       'longitude': '${p.lon}',
@@ -164,9 +169,24 @@ class WeatherApi {
         .get(aUri)
         .timeout(const Duration(seconds: 15))
         .then<http.Response?>((r) => r, onError: (_) => null);
-    final fRes = await _client.get(fUri).timeout(const Duration(seconds: 15));
-    if (fRes.statusCode != 200) throw Exception('forecast ${fRes.statusCode}');
-    final fj = jsonDecode(utf8.decode(fRes.bodyBytes)) as Map<String, dynamic>;
+    Map<String, dynamic>? fj;
+    try {
+      final r = await _client.get(multiUri).timeout(const Duration(seconds: 20));
+      if (r.statusCode == 200) {
+        fj = Blend.merge(jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>);
+      } else {
+        debugPrint('multi-model forecast ${r.statusCode}, falling back to best_match');
+      }
+    } on FormatException catch (e) {
+      debugPrint('multi-model parse failed: $e');
+    } on TimeoutException catch (_) {
+      debugPrint('multi-model timed out');
+    }
+    if (fj == null) {
+      final fRes = await _client.get(fUri).timeout(const Duration(seconds: 15));
+      if (fRes.statusCode != 200) throw Exception('forecast ${fRes.statusCode}');
+      fj = jsonDecode(utf8.decode(fRes.bodyBytes)) as Map<String, dynamic>;
+    }
     Map<String, dynamic>? aj;
     final aRes = await airFuture;
     if (aRes != null && aRes.statusCode == 200) {
@@ -177,11 +197,16 @@ class WeatherApi {
     return (fj, aj);
   }
 
+  /// QA only (`--dart-define=HAWA_DEMO_AGE=120`): pretend downloads are this many
+  /// minutes old, to preview the offline "forecast" mode. 0 in real builds.
+  static const _demoAge = int.fromEnvironment('HAWA_DEMO_AGE');
+
   /// Open-Meteo first; if it fails, MET Norway. Throws only if both fail.
   Future<Forecast> fetch(Place p) async {
     try {
       final (f, a) = await fetchRaw(p);
-      final fc = Forecast.fromJson(p, f, a);
+      final fc = Forecast.fromJson(p, f, a,
+          fetchedAt: _demoAge > 0 ? DateTime.now().subtract(const Duration(minutes: _demoAge)) : null);
       await _rememberToday(fc);
       return fc;
     } catch (e) {

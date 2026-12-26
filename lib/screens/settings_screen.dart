@@ -110,6 +110,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _upd(_s.copyWith(morningMin: t.hour * 60 + t.minute));
                   },
                 ),
+              _switch(
+                  S.t('nHourly'),
+                  S.f('nHourlySub', {'a': Units.hour(DateTime(2026, 1, 1, 6)), 'b': Units.hour(DateTime(2026, 1, 1, 22))}),
+                  _s.nHourly,
+                  (v) => _upd(_s.copyWith(nHourly: v))),
               _switch(S.t('nRain'), S.t('nRainSub'), _s.nRain, (v) => _upd(_s.copyWith(nRain: v))),
               _switch(S.t('nStorm'), S.t('nStormSub'), _s.nStorm, (v) => _upd(_s.copyWith(nStorm: v))),
               _switch(S.t('nExtreme'), S.t('nExtremeSub'), _s.nExtreme, (v) => _upd(_s.copyWith(nExtreme: v))),

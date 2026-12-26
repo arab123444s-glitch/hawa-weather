@@ -2,7 +2,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:startapp_sdk/startapp.dart' show StartAppBannerType;
 import '../models/weather.dart';
 import '../services/background.dart';
 import '../services/storage.dart';
@@ -18,6 +20,7 @@ import '../utils/wmo.dart';
 import '../widgets/ad_banner.dart';
 import 'cities_screen.dart';
 import 'map_screen.dart';
+import 'radar_screen.dart';
 import 'settings_screen.dart';
 
 /// What main() pre-loads so the first frame already shows weather.
@@ -59,6 +62,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final Map<String, double> _offsets = {};
   final _scrollY = ValueNotifier<double>(0);
   Timer? _ticker;
+  Timer? _retry;
+  StreamSubscription<List<ConnectivityResult>>? _net;
 
   Place get _place => _cities[_sel];
 
@@ -73,8 +78,44 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final home = _fc[_cities.first.key];
       if (home != null) Background.updateWidget(home);
     });
-    _ticker = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) setState(() {}); // clock and "updated x min ago" stay honest
+    // Every minute: re-cut each saved forecast for the time now. Once the data is
+    // older than 30 min, "current" (temperature, sky, rain animation, day/night)
+    // comes from the saved hourly / 15-minute forecast, so a shower that ended
+    // offline does not keep "raining" on screen.
+    _ticker = Timer.periodic(const Duration(minutes: 1), (_) => _reslice());
+    // Refresh as soon as the internet comes back.
+    try {
+      _net = Connectivity().onConnectivityChanged.listen((r) {
+        if (r.any((x) => x != ConnectivityResult.none)) _onNetwork();
+      });
+    } catch (_) {}
+  }
+
+  void _reslice() {
+    if (!mounted) return;
+    final home = _fc[_cities.first.key];
+    final wasDerived = home?.derived ?? false;
+    setState(() => _fc.updateAll((_, f) => f.resliced()));
+    final now = _fc[_cities.first.key];
+    // Keep the home-screen widget in step with what the app shows.
+    if (now != null && (now.derived || wasDerived) && DateTime.now().minute % 15 == 0) Background.updateWidget(now);
+  }
+
+  void _onNetwork() {
+    final f = _fc[_place.key];
+    if (_offline.isNotEmpty || f == null || f.age > const Duration(minutes: 10)) {
+      Future.delayed(const Duration(seconds: 2), () {
+        if (mounted) _load(_place, force: true);
+      });
+    }
+  }
+
+  /// While offline, try again every 3 minutes (cheap: one request).
+  void _scheduleRetry() {
+    _retry?.cancel();
+    if (_offline.isEmpty && _error.isEmpty) return;
+    _retry = Timer(const Duration(minutes: 3), () {
+      if (mounted) _load(_place, force: true);
     });
   }
 
@@ -96,6 +137,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
+    _retry?.cancel();
+    _net?.cancel();
     _pages.dispose();
     _scrollY.dispose();
     super.dispose();
@@ -104,8 +147,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _reslice();
       final f = _fc[_place.key];
-      if (f == null || DateTime.now().difference(f.fetchedAt) > const Duration(minutes: 30)) _load(_place);
+      if (f == null || f.age > const Duration(minutes: 10) || _offline.contains(_place.key)) {
+        _load(_place, force: true);
+      }
     }
   }
 
@@ -121,12 +167,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       final f = await _api.fetch(place);
       if (!mounted) return;
+      final wasOffline = _offline.contains(k) || (have != null && have.derived);
       setState(() {
         _fc[k] = f;
         _offline.remove(k);
+        _error.remove(k);
       });
       _store.saveForecast(f);
-      if (place == _cities.first) Background.updateWidget(f);
+      if (place == _cities.first) {
+        Background.afterFetch(f, widget.settings);
+      }
+      if (wasOffline && _offline.isEmpty) {
+        HapticFeedback.lightImpact();
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text('🌐 ${S.t('nOnline')}', style: Hw.t(16))));
+        Background.notifyOnline(f);
+      }
     } catch (e) {
       debugPrint('load failed: $e');
       if (!mounted) return;
@@ -139,6 +196,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       });
     } finally {
       if (mounted) setState(() => _loading.remove(k));
+      _scheduleRetry();
     }
   }
 
@@ -217,6 +275,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _openCities() async {
+    AdBreak.prepare();
     final r = await Navigator.push<Object>(
       context,
       PageRouteBuilder(
@@ -240,6 +299,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     if (!mounted) return;
+    if (r == null) AdBreak.maybeShow(); // closed the cities screen without a choice
     if (r is Place) {
       await _addPlace(r);
     } else if (r == CitiesScreen.gps) {
@@ -247,6 +307,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } else if (r == CitiesScreen.map) {
       _openMap();
     }
+  }
+
+  Future<void> _openRadar() async {
+    final f = _fc[_place.key];
+    AdBreak.prepare();
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => RadarScreen(place: _place, utcOffset: f?.utcOffset ?? DateTime.now().timeZoneOffset),
+      ),
+    );
+    AdBreak.maybeShow(); // natural break: back from the radar
   }
 
   Future<void> _openMap() async {
@@ -366,8 +438,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String _status(Place p) {
     final f = _fc[p.key];
     if (f == null) return '';
+    if (f.derived) return S.f('agoForecast', {'t': Units.ago(f.age)});
     if (_offline.contains(p.key)) return S.t('offline');
-    final mins = DateTime.now().difference(f.fetchedAt).inMinutes;
+    final mins = f.age.inMinutes;
     return mins < 1 ? S.t('justNow') : S.f('updatedAgo', {'m': Units.num0(mins)});
   }
 
@@ -494,7 +567,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (alerts.isNotEmpty) AlertsCard(alerts: alerts),
       HourlyCard(f: f),
       DaysCard(f: f),
+      if (isMobile) const AdBanner(type: StartAppBannerType.MREC),
       PrecipCard(f: f),
+      RadarCard(onTap: _openRadar, wet: f.nowcast.any((v) => v >= 0.1) || f.hours.take(3).any((h) => h.rainChance >= 50)),
       SunMoonCard(f: f),
       for (int k = 0; k < tiles.length; k += 2) TileRow(tiles[k], k + 1 < tiles.length ? tiles[k + 1] : null),
       ActivitiesCard(f: f),
@@ -511,7 +586,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       },
       child: RefreshIndicator(
         edgeOffset: top + _barH,
-        onRefresh: () => _load(p, force: true),
+        onRefresh: () {
+          HapticFeedback.mediumImpact();
+          return _load(p, force: true);
+        },
         child: CustomScrollView(
           key: PageStorageKey('city-${p.key}'),
           physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
@@ -596,35 +674,80 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           style: Hw.t(15.5, c: Hw.soft).copyWith(shadows: _sh),
         ),
       ),
-      const SizedBox(height: 14),
+      const SizedBox(height: 16),
+      // "Today in one line" — plain words, at the top.
       Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 22),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(color: Colors.black.withValues(alpha: .22), borderRadius: BorderRadius.circular(20)),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Container(width: 8, height: 8, decoration: const BoxDecoration(color: Hw.accent, shape: BoxShape.circle)),
-            const SizedBox(width: 10),
-            Flexible(
-              child: Text(Insights.headline(f), textAlign: TextAlign.center, style: Hw.t(16, w: FontWeight.w600, h: 1.35)),
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 350),
+            child: Container(
+              key: ValueKey(Insights.dayLine(f)),
+              padding: const EdgeInsets.fromLTRB(14, 12, 16, 12),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: AlignmentDirectional.topStart,
+                  end: AlignmentDirectional.bottomEnd,
+                  colors: [Colors.white.withValues(alpha: .20), Colors.white.withValues(alpha: .08)],
+                ),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: Colors.white.withValues(alpha: .22)),
+                boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 18, offset: Offset(0, 6))],
+              ),
+              child: Row(children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(color: Colors.black.withValues(alpha: .18), shape: BoxShape.circle),
+                  child: Center(child: WxIcon(Insights.dayLineCode(f), day: c.isDay, size: 28)),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(S.t('todaySum'), style: Hw.t(12.5, w: FontWeight.w700, c: Hw.faint)),
+                    const SizedBox(height: 2),
+                    Text(Insights.dayLine(f), style: Hw.t(17, w: FontWeight.w700, h: 1.35)),
+                  ]),
+                ),
+              ]),
             ),
-          ]),
+          ),
         ),
       ),
-      const SizedBox(height: 10),
-      GestureDetector(
-        onTap: () => _refreshTap(p),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          decoration: BoxDecoration(color: Colors.black.withValues(alpha: .18), borderRadius: BorderRadius.circular(14)),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (busy)
-              const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-            else
-              Icon(_offline.contains(p.key) ? Icons.cloud_off_rounded : Icons.refresh_rounded, size: 16, color: Hw.soft),
-            const SizedBox(width: 6),
-            Flexible(child: Text(_status(p), style: Hw.t(13.5, c: Hw.soft))),
-          ]),
+      const SizedBox(height: 12),
+      Semantics(
+        button: true,
+        label: _status(p),
+        child: GestureDetector(
+          onTap: () => _refreshTap(p),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: f.derived ? const Color(0x55FFB020) : Colors.black.withValues(alpha: .18),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: f.derived ? const Color(0x99FFC94D) : Colors.transparent),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (busy)
+                const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              else
+                Icon(
+                    f.derived
+                        ? Icons.history_rounded
+                        : _offline.contains(p.key)
+                            ? Icons.cloud_off_rounded
+                            : Icons.refresh_rounded,
+                    size: 16,
+                    color: f.derived ? const Color(0xFFFFE08A) : Hw.soft),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(_status(p),
+                    style: Hw.t(13.5, w: f.derived ? FontWeight.w700 : FontWeight.w500, c: f.derived ? Colors.white : Hw.soft)),
+              ),
+            ]),
+          ),
         ),
       ),
     ]);
@@ -634,6 +757,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Text(
           '${S.t('updated')}: ${Units.hm(f.fetchedAt)}\n'
+          '${f.models.length >= 2 ? '${S.f('modelsUsed', {'n': Units.num0(f.models.length)})}\n' : ''}'
           '${f.source == 'met' ? 'Weather data: MET Norway (CC BY 4.0)' : 'Weather data: Open-Meteo (CC BY 4.0) · MET Norway (CC BY 4.0)'}\n'
           '${S.t('osm')}',
           textAlign: TextAlign.center,
@@ -646,32 +770,82 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
-        child: err == null
-            ? Column(mainAxisSize: MainAxisSize.min, children: [
-                Text(p.display, style: Hw.t(28, w: FontWeight.w700)),
-                const SizedBox(height: 20),
-                const SizedBox(width: 34, height: 34, child: CircularProgressIndicator(strokeWidth: 3, color: Colors.white)),
-                const SizedBox(height: 16),
-                Text(S.t('loading'), style: Hw.t(17)),
-              ])
-            : Column(mainAxisSize: MainAxisSize.min, children: [
-                const Icon(Icons.cloud_off_rounded, color: Colors.white, size: 64),
-                const SizedBox(height: 12),
-                Text(err, style: Hw.t(18), textAlign: TextAlign.center),
-                const SizedBox(height: 16),
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: Hw.bg,
-                    minimumSize: const Size(160, 54),
-                    textStyle: Hw.t(17, w: FontWeight.w700),
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 300),
+          child: err == null
+              ? Column(key: const ValueKey('load'), mainAxisSize: MainAxisSize.min, children: [
+                  Text(p.display, style: Hw.t(30, w: FontWeight.w700)),
+                  const SizedBox(height: 26),
+                  const _Pulse(child: Icon(Icons.cloud_rounded, color: Colors.white, size: 64)),
+                  const SizedBox(height: 18),
+                  Text(S.t('loading'), style: Hw.t(17, c: Hw.soft)),
+                ])
+              : Container(
+                  key: const ValueKey('err'),
+                  padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: .08),
+                    borderRadius: BorderRadius.circular(28),
+                    border: Border.all(color: Hw.border),
                   ),
-                  onPressed: () => _load(p, force: true),
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: Text(S.t('retry')),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Container(
+                      width: 84,
+                      height: 84,
+                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: .12), shape: BoxShape.circle),
+                      child: const Icon(Icons.wifi_off_rounded, color: Colors.white, size: 44),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(p.display, style: Hw.t(22, w: FontWeight.w700)),
+                    const SizedBox(height: 8),
+                    Text(S.t('noDataYet'), style: Hw.t(16.5, c: Hw.soft, h: 1.4), textAlign: TextAlign.center),
+                    const SizedBox(height: 20),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: Hw.bg,
+                        minimumSize: const Size(180, 56),
+                        shape: const StadiumBorder(),
+                        textStyle: Hw.t(17, w: FontWeight.w700),
+                      ),
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        _load(p, force: true);
+                      },
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: Text(S.t('retry')),
+                    ),
+                  ]),
                 ),
-              ]),
+        ),
       ),
     );
   }
+}
+
+/// Gentle breathing animation for the loading icon.
+class _Pulse extends StatefulWidget {
+  final Widget child;
+  const _Pulse({required this.child});
+  @override
+  State<_Pulse> createState() => _PulseState();
+}
+
+class _PulseState extends State<_Pulse> with SingleTickerProviderStateMixin {
+  late final AnimationController _c =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 1400))..repeat(reverse: true);
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+        opacity: Tween(begin: .45, end: 1.0).animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut)),
+        child: ScaleTransition(
+          scale: Tween(begin: .92, end: 1.04).animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut)),
+          child: widget.child,
+        ),
+      );
 }

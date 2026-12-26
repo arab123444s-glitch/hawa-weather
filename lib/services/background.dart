@@ -103,6 +103,102 @@ class Background {
     );
   }
 
+  static String emoji(int code, bool day) {
+    switch (Wmo.sky(code)) {
+      case Sky.clear:
+        return day ? '☀️' : '🌙';
+      case Sky.partly:
+        return day ? '⛅' : '☁️';
+      case Sky.cloudy:
+        return '☁️';
+      case Sky.fog:
+        return '🌫️';
+      case Sky.drizzle:
+      case Sky.rain:
+        return '🌧️';
+      case Sky.snow:
+        return '❄️';
+      case Sky.storm:
+        return '⛈️';
+    }
+  }
+
+  static const _hourlyId = 1100;
+  static const _onlineId = 1200;
+
+  /// Local quiet hours for the hourly note: 22:00–06:00 on the phone's clock.
+  static bool quietNow([DateTime? t]) {
+    final h = (t ?? DateTime.now()).hour;
+    return h >= 22 || h < 6;
+  }
+
+  /// One quiet, silent "weather now" note that replaces itself every hour.
+  static Future<void> showHourly(Forecast f, Settings s) async {
+    if (!_notifSupported || !s.nHourly) return;
+    if (quietNow()) return;
+    try {
+      await initNotifications();
+      final c = f.current, d = f.days.first;
+      final title = '${emoji(c.code, c.isDay)} ${f.place.display} · ${Units.temp(c.temp)} · ${Wmo.text(c.code)}';
+      final line = Insights.dayLine(f);
+      final hilo = '${S.t('high')} ${Units.temp(d.max)} · ${S.t('low')} ${Units.temp(d.min)}';
+      final body = line.isEmpty ? hilo : '$line\n$hilo';
+      await _notif.show(
+        _hourlyId,
+        title,
+        line.isEmpty ? hilo : line,
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            'hawa_hourly',
+            S.t('chHourly'),
+            channelDescription: S.t('chHourlySub'),
+            icon: 'ic_stat_weather',
+            color: const Color(0xFF245CFF),
+            importance: Importance.low,
+            priority: Priority.low,
+            playSound: false,
+            enableVibration: false,
+            onlyAlertOnce: true,
+            silent: true,
+            showWhen: true,
+            category: AndroidNotificationCategory.status,
+            styleInformation: BigTextStyleInformation(body),
+          ),
+          iOS: const DarwinNotificationDetails(presentSound: false, presentBadge: false),
+          macOS: const DarwinNotificationDetails(presentSound: false),
+        ),
+      );
+    } catch (_) {}
+  }
+
+  /// "Internet is back — weather updated", at most once every 30 minutes.
+  static Future<void> notifyOnline(Forecast f) async {
+    if (!_notifSupported) return;
+    try {
+      if (!await notificationsAllowed()) return;
+      final p = await SharedPreferences.getInstance();
+      await p.reload();
+      final last = p.getInt('onlineNoteAt') ?? 0;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (now - last < const Duration(minutes: 30).inMilliseconds) return;
+      await p.setInt('onlineNoteAt', now);
+      final c = f.current;
+      await show(
+        _onlineId,
+        '🌐 ${S.t('nOnline')}',
+        '${emoji(c.code, c.isDay)} ${f.place.display} · ${Units.temp(c.temp)} · ${Insights.dayLine(f)}',
+      );
+    } catch (_) {}
+  }
+
+  /// Everything a fresh forecast for the home city triggers (app or worker):
+  /// widgets, the hourly note, new event alerts and the morning summary.
+  static Future<void> afterFetch(Forecast f, Settings s, {bool morning = false}) async {
+    await updateWidget(f);
+    await showHourly(f, s);
+    await notifyFor(f, s, morning: morning);
+  }
+
   /// Start periodic background checks (Android & iOS) and the morning summary.
   static Future<void> schedule([Settings? s]) async {
     if (!isMobile) return;
@@ -114,8 +210,11 @@ class Background {
       _taskName,
       _taskName,
       frequency: const Duration(hours: 1),
-      constraints: Constraints(networkType: NetworkType.connected),
-      existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+      // No network needed: offline, the worker still re-cuts the saved forecast
+      // for the time now (widget + hourly note stay honest). `update` moves old
+      // installs (registered with "connected") to the new constraints.
+      constraints: Constraints(networkType: NetworkType.notRequired),
+      existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
       backoffPolicy: BackoffPolicy.exponential,
       backoffPolicyDelay: const Duration(minutes: 15),
     );
@@ -138,7 +237,7 @@ class Background {
         _morningTask,
         initialDelay: at.difference(now),
         existingWorkPolicy: ExistingWorkPolicy.replace,
-        constraints: Constraints(networkType: NetworkType.connected),
+        constraints: Constraints(networkType: NetworkType.notRequired),
       );
     } catch (_) {}
   }
@@ -210,10 +309,10 @@ class Background {
         'temp': Units.tempRaw(c.temp),
         'cond': Wmo.text(c.code),
         'hilo': '${S.t('high')} ${Units.temp(d.max)} · ${S.t('low')} ${Units.temp(d.min)}',
-        'hint': hint(f),
+        'hint': Insights.dayLine(f).isNotEmpty ? Insights.dayLine(f) : hint(f),
         'rain': '💧 ${S.f('widgetRain', {'p': Units.pct(nextRain)})}',
         'feels': '${S.t('feels')} ${Units.temp(c.feelsLike)}',
-        'updated': Units.hm(f.fetchedAt),
+        'updated': f.derived ? '≈ ${Units.hm(f.localNow)}' : Units.hm(f.fetchedAt),
         'bg': _bg(c.code, c.isDay),
         'icon': _icon(c.code, c.isDay),
         'rtl': S.rtl ? '1' : '0',
@@ -243,17 +342,22 @@ class Background {
     Units.mph = settings.mph;
     final cities = await store.loadCities();
     final place = cities.isEmpty ? const Place(name: 'Kabul', lat: 34.5553, lon: 69.2075) : cities.first;
+    final prefs = await SharedPreferences.getInstance();
     Forecast f;
+    var online = false;
     try {
       f = await WeatherApi().fetch(place);
       await store.saveForecast(f);
+      online = true;
     } catch (e) {
-      final cached = await store.loadForecast(place);
+      final cached = await store.loadForecast(place); // re-cut for now (derived current)
       if (cached == null) rethrow;
       f = cached;
     }
-    await updateWidget(f);
-    await notifyFor(f, settings, morning: morning);
+    final wasOffline = prefs.getBool('netOk') == false;
+    await prefs.setBool('netOk', online);
+    await afterFetch(f, settings, morning: morning);
+    if (online && wasOffline) await notifyOnline(f);
   }
 
   static String _today() => DateTime.now().toIso8601String().substring(0, 10);
@@ -261,11 +365,12 @@ class Background {
   static Future<void> notifyFor(Forecast f, Settings s, {bool morning = false}) async {
     if (!await notificationsAllowed()) return;
     final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
 
     // Weather alerts: each event once (see AlertEngine).
     final alerts = await AlertEngine.fresh(AlertEngine.find(f, s));
     for (final a in alerts) {
-      await show(200 + a.type.index, '⚠️ ${a.title}', a.body, urgent: true);
+      await show(200 + a.type.index, '${a.emoji} ${a.title}', a.body, urgent: true);
     }
 
     // Morning summary: from the morning job, or (backup) the first hourly run
@@ -279,8 +384,8 @@ class Background {
       final c = f.current;
       await show(
         1000,
-        '${f.place.display} · ${Units.temp(c.temp)} · ${Wmo.text(c.code)}',
-        '${S.t('high')} ${Units.temp(d.max)} · ${S.t('low')} ${Units.temp(d.min)}\n${Insights.summary(f)}',
+        '${emoji(c.code, c.isDay)} ${f.place.display} · ${Units.temp(c.temp)} · ${Wmo.text(c.code)}',
+        '${Insights.dayLine(f)}\n${S.t('high')} ${Units.temp(d.max)} · ${S.t('low')} ${Units.temp(d.min)}',
       );
       await prefs.setString('morningSent', _today());
     }

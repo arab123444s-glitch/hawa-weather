@@ -305,7 +305,7 @@ class _CitiesScreenState extends State<CitiesScreen> {
               if (f != null) ...[
                 WxIcon(f.current.code, day: f.current.isDay, size: 34),
                 const SizedBox(width: 6),
-                Text(Units.tempRaw(f.current.temp), style: Hw.num(34, w: FontWeight.w400)),
+                Text(Units.tempRaw(f.current.temp), textDirection: TextDirection.ltr, style: Hw.num(34, w: FontWeight.w400)),
               ],
               IconButton(
                 tooltip: S.t('makeHome'),

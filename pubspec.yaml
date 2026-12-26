@@ -1,7 +1,7 @@
 name: hawa
 description: "Hawa Weather - live sky, forecasts and alerts. Open-source cross-platform weather app."
 publish_to: 'none'
-version: 6.0.0+8
+version: 7.0.0+9
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -20,6 +20,9 @@ dependencies:
   home_widget: any
   startapp_sdk: ^1.0.1
   sensors_plus: ^7.1.1
+  flutter_map: ^8.4.0
+  latlong2: ^0.10.1
+  connectivity_plus: ^7.3.1
 
 dev_dependencies:
   flutter_test:

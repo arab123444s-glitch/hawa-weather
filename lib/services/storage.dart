@@ -23,6 +23,9 @@ class Settings {
   final bool nStorm;
   final bool nExtreme;
 
+  /// Quiet hourly "weather now" notification (one, replaced every hour; not 22:00–06:00).
+  final bool nHourly;
+
   /// Sky background reacts to phone tilt (subtle parallax).
   final bool motion;
 
@@ -37,6 +40,7 @@ class Settings {
     this.nRain = true,
     this.nStorm = true,
     this.nExtreme = true,
+    this.nHourly = true,
     this.motion = true,
   });
 
@@ -52,6 +56,7 @@ class Settings {
     bool? nRain,
     bool? nStorm,
     bool? nExtreme,
+    bool? nHourly,
     bool? motion,
   }) =>
       Settings(
@@ -65,6 +70,7 @@ class Settings {
         nRain: nRain ?? this.nRain,
         nStorm: nStorm ?? this.nStorm,
         nExtreme: nExtreme ?? this.nExtreme,
+        nHourly: nHourly ?? this.nHourly,
         motion: motion ?? this.motion,
       );
 }
@@ -83,6 +89,13 @@ class Storage {
   static const _kHint = 'hintDrag';
 
   Future<SharedPreferences> get _p => SharedPreferences.getInstance();
+
+  /// Re-read values another isolate (the background worker) may have written.
+  Future<void> reload() async {
+    try {
+      await (await _p).reload();
+    } catch (_) {}
+  }
 
   Future<List<Place>> loadCities() async {
     final raw = (await _p).getString(_kCities);
@@ -115,6 +128,7 @@ class Storage {
       nRain: p.getBool('nRain') ?? true,
       nStorm: p.getBool('nStorm') ?? true,
       nExtreme: p.getBool('nExtreme') ?? true,
+      nHourly: p.getBool('nHourly') ?? true,
       motion: p.getBool('motion') ?? true,
     );
   }
@@ -130,6 +144,7 @@ class Storage {
     await p.setBool('nRain', s.nRain);
     await p.setBool('nStorm', s.nStorm);
     await p.setBool('nExtreme', s.nExtreme);
+    await p.setBool('nHourly', s.nHourly);
     await p.setBool('motion', s.motion);
     if (s.geoLanguage != null) await p.setString(_kGeoLang, s.geoLanguage!);
     if (s.language == null) {

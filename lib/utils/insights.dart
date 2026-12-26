@@ -1,4 +1,4 @@
-import 'dart:math' show log;
+import 'dart:math' show log, max, min;
 import 'package:flutter/material.dart';
 import '../models/weather.dart';
 import 'astro.dart';
@@ -46,6 +46,93 @@ class Insights {
     final adv = advice(f);
     if (adv.isNotEmpty) parts.add(S.f('advice', {'a': adv.join(S.t('listSep'))}));
     return parts.join(' ');
+  }
+
+  /// "Today in one line": short, plain words from the data (no AI), e.g.
+  /// "Rain from 3 PM, take an umbrella, cold tonight, 2°". At most 3 parts.
+  static String dayLine(Forecast f) {
+    final hs = f.hours.take(14).toList();
+    if (hs.isEmpty) return '';
+    final c = f.current;
+    final now = f.localNow;
+    final today = f.days.first;
+    bool wet(HourPoint h) => h.rain >= 0.2 || (h.rainChance >= 50 && Wmo.intensity(h.code) > 0);
+    bool snowy(int code) => Wmo.sky(code) == Sky.snow;
+    final rainingNow = (c.precipitation >= 0.1 && Wmo.intensity(c.code) > 0) ||
+        (f.nowcast.isNotEmpty && f.nowcast.first >= 0.1 && Wmo.intensity(c.code) > 0);
+    final parts = <String>[];
+    var wetAhead = rainingNow;
+
+    final storm = hs.indexWhere((h) => Wmo.isThunder(h.code) && h.rainChance >= 40);
+    if (storm >= 0) {
+      parts.add(S.f('sStormFrom', {'h': Units.hour(hs[storm].time)}));
+      wetAhead = true;
+    } else if (rainingNow) {
+      final snow = snowy(c.code);
+      var line = S.t(snow ? 'sSnowNow' : 'sRainNow');
+      int dry = -1;
+      for (int i = 1; i + 1 < hs.length; i++) {
+        if (!wet(hs[i]) && !wet(hs[i + 1])) {
+          dry = i;
+          break;
+        }
+      }
+      if (dry > 0) line = '$line${S.t('listSep')}${S.f('sStops', {'h': Units.hour(hs[dry].time)})}';
+      parts.add(line);
+    } else {
+      final first = hs.indexWhere(wet);
+      if (first >= 0) {
+        parts.add(S.f(snowy(hs[first].code) ? 'sSnowFrom' : 'sRainFrom', {'h': Units.hour(hs[first].time)}));
+        wetAhead = true;
+      } else {
+        final daytime = now.isBefore(today.sunset.subtract(const Duration(hours: 1))) && now.isAfter(today.sunrise);
+        final sky = Wmo.sky(daytime ? today.code : c.code);
+        if (Wmo.sky(c.code) == Sky.fog) {
+          parts.add(S.t('sFog'));
+        } else if (!daytime) {
+          parts.add(sky == Sky.clear || sky == Sky.partly ? S.t('sClearNight') : Wmo.text(c.code));
+        } else {
+          final key = switch (sky) { Sky.clear => 'sSunny', Sky.partly => 'sPartly', _ => 'sCloudy' };
+          parts.add(S.f(key, {'t': Units.temp(today.max)}));
+        }
+      }
+    }
+
+    if (wetAhead) {
+      parts.add(S.t('sUmbrella'));
+    } else if (today.max >= 35 && now.hour < 17) {
+      parts.add(S.f('sHot', {'t': Units.temp(today.max)}));
+    }
+    final windMax = hs.take(12).fold<double>(0, (a, h) => max(a, max(h.wind, h.gust * .7)));
+    if (parts.length < 3 && windMax >= 35) parts.add(S.f('sWindy', {'v': Units.wind(windMax)}));
+
+    // Tonight: the lowest temperature between 8 PM and 7 AM in the next day.
+    final night = f.hours.take(30).where((h) => h.time.hour >= 20 || h.time.hour < 7).toList();
+    if (parts.length < 3 && night.isNotEmpty) {
+      final lo = night.map((h) => h.temp).reduce(min);
+      if (lo <= 0) {
+        parts.add(S.f('sFreezeNight', {'t': Units.temp(lo)}));
+      } else if (lo <= 5) {
+        parts.add(S.f('sColdNight', {'t': Units.temp(lo)}));
+      }
+    }
+    if (parts.length < 3 && !wetAhead && c.feelsLike <= 5 && !parts.any((p) => p.contains(S.t('sWarm')))) {
+      parts.add(S.t('sWarm'));
+    }
+    return parts.take(3).join(S.t('listSep'));
+  }
+
+  /// Weather code that matches the day line (for its icon).
+  static int dayLineCode(Forecast f) {
+    final hs = f.hours.take(14);
+    for (final h in hs) {
+      if (Wmo.isThunder(h.code) && h.rainChance >= 40) return h.code;
+    }
+    if (Wmo.intensity(f.current.code) > 0 && f.current.precipitation >= 0.1) return f.current.code;
+    for (final h in hs) {
+      if (h.rain >= 0.2 || (h.rainChance >= 50 && Wmo.intensity(h.code) > 0)) return h.code;
+    }
+    return f.current.code;
   }
 
   /// One short line for the bottom "insight" strip.
