@@ -252,6 +252,7 @@ const Map<String, String> esStrings = {
   "radarPast": "Últimas 2 horas",
   "radarErr": "El radar no está disponible. Revisa tu internet.",
   "radarLight": "Débil",
+  "radarNone": "No hay radar de lluvia en esta zona.",
   "radarHeavy": "Fuerte",
   "todaySum": "Hoy en una línea",
   "sRainNow": "Está lloviendo",

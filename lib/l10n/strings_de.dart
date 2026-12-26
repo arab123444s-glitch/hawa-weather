@@ -252,6 +252,7 @@ const Map<String, String> deStrings = {
   "radarPast": "Letzte 2 Stunden",
   "radarErr": "Radar gerade nicht verfügbar. Internet prüfen.",
   "radarLight": "Leicht",
+  "radarNone": "Für dieses Gebiet gibt es kein Regenradar.",
   "radarHeavy": "Stark",
   "todaySum": "Heute in einem Satz",
   "sRainNow": "Es regnet gerade",

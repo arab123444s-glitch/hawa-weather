@@ -252,6 +252,7 @@ const Map<String, String> uzStrings = {
   "radarPast": "So'nggi 2 soat",
   "radarErr": "Radar hozir ishlamayapti. Internetni tekshiring.",
   "radarLight": "Kuchsiz",
+  "radarNone": "Bu hududda yomg'ir radari yo'q.",
   "radarHeavy": "Kuchli",
   "todaySum": "Bugun bir qatorda",
   "sRainNow": "Hozir yomg'ir yog'yapti",

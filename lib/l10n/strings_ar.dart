@@ -252,6 +252,7 @@ const Map<String, String> arStrings = {
   "radarPast": "آخر ساعتين",
   "radarErr": "الرادار غير متاح الآن. تحقق من الإنترنت.",
   "radarLight": "خفيف",
+  "radarNone": "لا يتوفر رادار للأمطار في هذه المنطقة.",
   "radarHeavy": "غزير",
   "todaySum": "اليوم في سطر واحد",
   "sRainNow": "تمطر الآن",

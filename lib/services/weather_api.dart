@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/weather.dart';
 import '../utils/af_geo.dart';
+import '../utils/countries.dart';
 import '../utils/strings.dart';
 import 'blend.dart';
 import 'met_api.dart';
@@ -41,24 +42,42 @@ class WeatherApi {
   Future<List<Place>> searchCities(String query) async {
     final q = query.trim();
     if (q.length < 2) return [];
+    // A country name / code / alias ("UK", "USA", "Britain") → its capital first,
+    // so "Uk" means London, United Kingdom — not the village of Uk in Siberia.
+    final capital = Countries.capitalFor(q);
     final nonLatin = RegExp(r'[^\u0000-\u024F\s\d\-.,]').hasMatch(q);
     final results = await Future.wait([
-      _searchOpenMeteo(q).then<List<Place>?>((v) => v, onError: (_) => null),
-      _searchOsm(q).then<List<Place>?>((v) => v, onError: (_) => null),
+      _searchOpenMeteo(q).then<List<(Place, double)>?>((v) => v, onError: (_) => null),
+      _searchOsm(q).then<List<(Place, double)>?>((v) => v, onError: (_) => null),
     ]);
     final om = results[0], osm = results[1];
-    if (om == null && osm == null) throw Exception('search failed');
+    if (om == null && osm == null && capital == null) throw Exception('search failed');
+    // Non-Latin queries keep Nominatim's names (they come in the app language).
     final first = nonLatin ? (osm ?? []) : (om ?? []);
     final second = nonLatin ? (om ?? []) : (osm ?? []);
-    final out = <Place>[...first];
-    for (final p in second) {
-      final dup = out.any((o) => (o.lat - p.lat).abs() < 0.08 && (o.lon - p.lon).abs() < 0.08);
-      if (!dup) out.add(p);
+    bool near(Place a, Place b) => (a.lat - b.lat).abs() < 0.08 && (a.lon - b.lon).abs() < 0.08;
+    final out = <(Place, double)>[];
+    for (final r in [...first, ...second]) {
+      final i = out.indexWhere((o) => near(o.$1, r.$1));
+      if (i < 0) {
+        out.add(r);
+      } else if (r.$2 > out[i].$2) {
+        out[i] = (out[i].$1, r.$2); // keep the first name, take the better rank
+      }
     }
-    return out.take(14).toList();
+    // Rank by size/importance (stable: equal ranks keep the source order).
+    final ranked = [for (var i = 0; i < out.length; i++) (out[i].$1, out[i].$2, i)]
+      ..sort((a, b) => a.$2 != b.$2 ? b.$2.compareTo(a.$2) : a.$3.compareTo(b.$3));
+    final places = [for (final r in ranked) r.$1];
+    if (capital != null) {
+      places.removeWhere((p) => near(p, capital));
+      places.insert(0, capital);
+    }
+    return places.take(14).toList();
   }
 
-  Future<List<Place>> _searchOpenMeteo(String q) async {
+  /// Results with a rank: the population (0 when unknown).
+  Future<List<(Place, double)>> _searchOpenMeteo(String q) async {
     // Open-Meteo geocoding supports these language codes; fall back to English.
     final lang = S.lang == 'ps' ? 'en' : S.lang;
     final uri = Uri.https(_geoHost, '/v1/search', {'name': q, 'count': '10', 'language': lang, 'format': 'json'});
@@ -69,12 +88,14 @@ class WeatherApi {
     return list
         .whereType<Map<String, dynamic>>()
         .where((e) => e['latitude'] is num && e['longitude'] is num)
-        .map(Place.fromGeo)
+        .map((e) => (Place.fromGeo(e), ((e['population'] as num?) ?? 0).toDouble()))
         .toList();
   }
 
   /// Nominatim usage policy: max 1 request/second, identify the app.
-  Future<List<Place>> _searchOsm(String q) async {
+  /// Results with a rank comparable to a population: 10^(importance × 8)
+  /// (importance 0.88 ≈ 10 M like London, 0.3 ≈ a village).
+  Future<List<(Place, double)>> _searchOsm(String q) async {
     final wait = const Duration(milliseconds: 1100) - DateTime.now().difference(_lastOsm);
     if (wait > Duration.zero) await Future.delayed(wait);
     _lastOsm = DateTime.now();
@@ -92,20 +113,26 @@ class WeatherApi {
     if (res.statusCode != 200) throw Exception('osm ${res.statusCode}');
     final list = jsonDecode(utf8.decode(res.bodyBytes));
     if (list is! List) return [];
-    final out = <Place>[];
+    final out = <(Place, double)>[];
     for (final e in list.whereType<Map<String, dynamic>>()) {
+      // A whole country or province is not a forecast point (its centre can be anywhere).
+      final type = '${e['addresstype'] ?? ''}';
+      if (type == 'country' || type == 'state' || type == 'province' || type == 'region') continue;
       final lat = double.tryParse('${e['lat']}');
       final lon = double.tryParse('${e['lon']}');
       if (lat == null || lon == null) continue;
       final a = (e['address'] as Map?) ?? const {};
       final name = (e['name'] ?? a['city'] ?? a['town'] ?? a['village'] ?? '').toString().trim();
       if (name.isEmpty) continue;
-      out.add(Place(
-        name: name,
-        region: (a['state'] ?? a['province'] ?? a['county'] ?? '').toString(),
-        country: (a['country'] ?? '').toString(),
-        lat: lat,
-        lon: lon,
+      out.add((
+        Place(
+          name: name,
+          region: (a['state'] ?? a['province'] ?? a['county'] ?? '').toString(),
+          country: (a['country'] ?? '').toString(),
+          lat: lat,
+          lon: lon,
+        ),
+        pow(10, ((e['importance'] as num?) ?? 0).toDouble().clamp(0, 1) * 8).toDouble(),
       ));
     }
     return out;

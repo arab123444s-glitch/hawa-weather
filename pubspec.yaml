@@ -1,7 +1,7 @@
 name: hawa
 description: "Hawa Weather - live sky, forecasts and alerts. Open-source cross-platform weather app."
 publish_to: 'none'
-version: 7.0.0+9
+version: 7.0.1+10
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

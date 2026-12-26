@@ -252,6 +252,7 @@ const Map<String, String> idStrings = {
   "radarPast": "2 jam terakhir",
   "radarErr": "Radar tidak tersedia. Periksa internet.",
   "radarLight": "Ringan",
+  "radarNone": "Tidak ada radar hujan di wilayah ini.",
   "radarHeavy": "Lebat",
   "todaySum": "Hari ini dalam satu kalimat",
   "sRainNow": "Sedang hujan",

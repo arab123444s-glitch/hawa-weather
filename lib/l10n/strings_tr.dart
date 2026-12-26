@@ -252,6 +252,7 @@ const Map<String, String> trStrings = {
   "radarPast": "Son 2 saat",
   "radarErr": "Radar şu an kullanılamıyor. İnterneti kontrol edin.",
   "radarLight": "Hafif",
+  "radarNone": "Bu bölgede yağmur radarı yok.",
   "radarHeavy": "Şiddetli",
   "todaySum": "Tek satırda bugün",
   "sRainNow": "Şu an yağmur yağıyor",

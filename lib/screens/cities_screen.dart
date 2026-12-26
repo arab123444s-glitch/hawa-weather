@@ -210,7 +210,19 @@ class _CitiesScreenState extends State<CitiesScreen> {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(p.display, style: Hw.t(18, w: FontWeight.w700)),
-                if (p.subtitle.isNotEmpty) Text(p.subtitle, style: Hw.t(14, c: Hw.soft)),
+                // Country first and bold, so "Uk, Russia" is never mistaken for the UK.
+                if (p.subtitle.isNotEmpty)
+                  Text.rich(
+                    TextSpan(children: [
+                      if (p.country.isNotEmpty)
+                        TextSpan(text: p.country, style: Hw.t(14, w: FontWeight.w800, c: Colors.white)),
+                      if (p.country.isNotEmpty && p.region.isNotEmpty) TextSpan(text: S.t('listSep')),
+                      if (p.region.isNotEmpty) TextSpan(text: p.region),
+                    ]),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Hw.t(14, c: Hw.soft),
+                  ),
               ]),
             ),
             const Icon(Icons.add_circle_outline_rounded, color: Hw.soft, size: 26),

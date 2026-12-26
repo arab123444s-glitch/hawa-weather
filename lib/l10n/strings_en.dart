@@ -252,6 +252,7 @@ const Map<String, String> enStrings = {
   "radarPast": "Last 2 hours",
   "radarErr": "Radar is not available now. Check your internet.",
   "radarLight": "Light",
+  "radarNone": "No rain radar in this area.",
   "radarHeavy": "Heavy",
   "todaySum": "Today in one line",
   "sRainNow": "Raining now",

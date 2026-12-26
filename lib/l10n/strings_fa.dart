@@ -252,6 +252,7 @@ const Map<String, String> faStrings = {
   "radarPast": "2 ساعت گذشته",
   "radarErr": "رادار حالا در دسترس نیست. انترنت را بررسی کنید.",
   "radarLight": "کم",
+  "radarNone": "در این ساحه رادار باران موجود نیست.",
   "radarHeavy": "شدید",
   "todaySum": "امروز در یک جمله",
   "sRainNow": "حالا باران می‌بارد",

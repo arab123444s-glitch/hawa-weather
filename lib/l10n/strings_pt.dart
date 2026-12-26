@@ -252,6 +252,7 @@ const Map<String, String> ptStrings = {
   "radarPast": "Últimas 2 horas",
   "radarErr": "Radar indisponível agora. Verifique a internet.",
   "radarLight": "Fraca",
+  "radarNone": "Não há radar de chuva nesta área.",
   "radarHeavy": "Forte",
   "todaySum": "Hoje em uma linha",
   "sRainNow": "Está chovendo",

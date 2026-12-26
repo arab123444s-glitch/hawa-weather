@@ -252,6 +252,7 @@ const Map<String, String> tkStrings = {
   "radarPast": "Soňky 2 sagat",
   "radarErr": "Radar häzir elýeterli däl. Interneti barlaň.",
   "radarLight": "Gowşak",
+  "radarNone": "Bu sebitde ýagyş radary ýok.",
   "radarHeavy": "Güýçli",
   "todaySum": "Şu gün bir setirde",
   "sRainNow": "Häzir ýagyş ýagýar",

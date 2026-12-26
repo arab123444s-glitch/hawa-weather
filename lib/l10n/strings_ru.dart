@@ -252,6 +252,7 @@ const Map<String, String> ruStrings = {
   "radarPast": "Последние 2 часа",
   "radarErr": "Радар сейчас недоступен. Проверьте интернет.",
   "radarLight": "Слабый",
+  "radarNone": "В этом районе нет радара осадков.",
   "radarHeavy": "Сильный",
   "todaySum": "Сегодня в одной строке",
   "sRainNow": "Сейчас идёт дождь",

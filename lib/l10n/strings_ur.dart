@@ -252,6 +252,7 @@ const Map<String, String> urStrings = {
   "radarPast": "پچھلے 2 گھنٹے",
   "radarErr": "ریڈار ابھی دستیاب نہیں۔ انٹرنیٹ چیک کریں۔",
   "radarLight": "ہلکی",
+  "radarNone": "اس علاقے میں بارش کا ریڈار دستیاب نہیں۔",
   "radarHeavy": "تیز",
   "todaySum": "آج ایک سطر میں",
   "sRainNow": "ابھی بارش ہو رہی ہے",

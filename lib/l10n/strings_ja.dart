@@ -252,6 +252,7 @@ const Map<String, String> jaStrings = {
   "radarPast": "過去2時間",
   "radarErr": "レーダーは今使えません。接続を確認してください。",
   "radarLight": "弱い",
+  "radarNone": "この地域には雨雲レーダーがありません。",
   "radarHeavy": "強い",
   "todaySum": "今日をひとことで",
   "sRainNow": "いま雨",

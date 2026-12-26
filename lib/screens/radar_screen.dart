@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -18,7 +20,8 @@ class RadarFrame {
   const RadarFrame(this.time, this.path, {this.future = false});
 }
 
-/// Rain radar: RainViewer (free public API) over OpenStreetMap, animated.
+/// Rain radar: RainViewer (free public API) over a dark Esri basemap with
+/// English/Latin labels (OSM-based data), animated.
 /// The free API gives the past ~2 hours (10-minute steps) and, when offered,
 /// a short nowcast. Radar tiles exist up to zoom 7; the map zooms further.
 class RadarScreen extends StatefulWidget {
@@ -38,12 +41,14 @@ class _RadarScreenState extends State<RadarScreen> {
   int _prev = 0;
   bool _playing = false;
   bool _failed = false;
+  bool _noCoverage = false;
   Timer? _timer;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _checkCoverage();
   }
 
   @override
@@ -81,6 +86,34 @@ class _RadarScreenState extends State<RadarScreen> {
     } catch (e) {
       debugPrint('radar: $e');
       if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  /// RainViewer's coverage mask: opaque pixels = no radar there. One small tile
+  /// at the city; any error leaves the message off (low risk).
+  Future<void> _checkCoverage() async {
+    try {
+      const z = 6;
+      final n = 1 << z;
+      final lat = widget.place.lat.clamp(-85.0, 85.0) * math.pi / 180;
+      final x = (widget.place.lon + 180) / 360 * n;
+      final y = (1 - math.log(math.tan(lat) + 1 / math.cos(lat)) / math.pi) / 2 * n;
+      final tx = x.floor().clamp(0, n - 1), ty = y.floor().clamp(0, n - 1);
+      final r = await http
+          .get(Uri.parse('https://tilecache.rainviewer.com/v2/coverage/0/256/$z/$tx/$ty/0/0_0.png'))
+          .timeout(const Duration(seconds: 10));
+      if (r.statusCode != 200) return;
+      final codec = await ui.instantiateImageCodec(r.bodyBytes);
+      final img = (await codec.getNextFrame()).image;
+      final data = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final w = img.width, h = img.height;
+      img.dispose();
+      if (data == null) return;
+      final px = ((x - tx) * w).floor().clamp(0, w - 1), py = ((y - ty) * h).floor().clamp(0, h - 1);
+      final alpha = data.getUint8((py * w + px) * 4 + 3);
+      if (mounted && alpha > 128) setState(() => _noCoverage = true);
+    } catch (e) {
+      debugPrint('radar coverage: $e');
     }
   }
 
@@ -123,13 +156,9 @@ class _RadarScreenState extends State<RadarScreen> {
         ),
       );
 
-  // Dark, slightly blue base map so rain colours stand out (matches the app).
-  static const _dark = ColorFilter.matrix(<double>[
-    -0.28, -0.52, -0.08, 0, 210, //
-    -0.28, -0.52, -0.08, 0, 218, //
-    -0.24, -0.46, -0.06, 0, 238, //
-    0, 0, 0, 1, 0,
-  ]);
+  // Esri Dark Gray Canvas: dark like the app, labels in English/Latin script
+  // (OSM's own tiles use local scripts and must not carry app traffic).
+  static const _esri = 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas';
 
   @override
   Widget build(BuildContext context) {
@@ -153,16 +182,19 @@ class _RadarScreenState extends State<RadarScreen> {
                 interactionOptions: const InteractionOptions(flags: InteractiveFlag.all & ~InteractiveFlag.rotate),
               ),
               children: [
-                ColorFiltered(
-                  colorFilter: _dark,
-                  child: TileLayer(
-                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                    userAgentPackageName: 'com.amrullaharab.hawa',
-                    maxZoom: 19,
-                  ),
+                TileLayer(
+                  urlTemplate: '$_esri/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+                  userAgentPackageName: 'com.amrullaharab.hawa',
+                  maxNativeZoom: 16,
                 ),
                 if (f != null && _prev != _i && _prev < _frames.length) _radarLayer(_frames[_prev], .5),
                 if (f != null) _radarLayer(f, .8),
+                // Place names above the rain so they stay readable.
+                TileLayer(
+                  urlTemplate: '$_esri/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+                  userAgentPackageName: 'com.amrullaharab.hawa',
+                  maxNativeZoom: 16,
+                ),
                 MarkerLayer(markers: [
                   Marker(
                     point: center,
@@ -209,6 +241,22 @@ class _RadarScreenState extends State<RadarScreen> {
               ]),
             ),
           ),
+          if (_noCoverage)
+            Positioned(
+              top: pad.top + 84,
+              left: 10,
+              right: 10,
+              child: _glass(
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Row(children: [
+                    const Icon(Icons.info_outline_rounded, color: Colors.white),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(S.t('radarNone'), style: Hw.t(15, w: FontWeight.w700))),
+                  ]),
+                ),
+              ),
+            ),
           // Bottom controls
           Positioned(
             left: 10,
@@ -270,7 +318,7 @@ class _RadarScreenState extends State<RadarScreen> {
                                 ),
                               ),
                             ),
-                            Text('RainViewer · © OpenStreetMap', style: Hw.t(11, c: Hw.faint)),
+                            Text('RainViewer · Esri, HERE, Garmin, © OpenStreetMap', style: Hw.t(11, c: Hw.faint)),
                           ]),
               ),
             ),
@@ -280,32 +328,44 @@ class _RadarScreenState extends State<RadarScreen> {
     );
   }
 
-  Widget _legend() => Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        Container(
-          width: 96,
-          height: 10,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(5),
-            gradient: const LinearGradient(colors: [
-              Color(0xFF88DDEE),
-              Color(0xFF0099CC),
-              Color(0xFF005588),
-              Color(0xFFFFEE00),
-              Color(0xFFFF4400),
-              Color(0xFFC10000),
+  /// RainViewer "Universal Blue" (colour scheme 2, requested in [_url]) from its
+  /// colour table: 15 dBZ light blue → 30 dark blue → 35 yellow → 45 orange-red
+  /// → 50 red → 60 pink. Always drawn left → right with "light" under the blue end,
+  /// also in RTL languages, so colours and words never swap.
+  static const _scale = [
+    Color(0xFF88DDEE), // 15 dBZ drizzle
+    Color(0xFF00A3E0), // 20
+    Color(0xFF005588), // 30
+    Color(0xFFFFEE00), // 35
+    Color(0xFFFFAA00), // 40
+    Color(0xFFFF4400), // 45
+    Color(0xFFC10000), // 50
+    Color(0xFFFF77FF), // 60 very heavy / hail
+  ];
+
+  Widget _legend() => Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(
+          width: 104,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              height: 10,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(5),
+                gradient: const LinearGradient(colors: _scale),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Row(children: [
+              Text(S.t('radarLight'),
+                  textDirection: S.rtl ? TextDirection.rtl : TextDirection.ltr, style: Hw.t(11, c: Hw.soft)),
+              const Spacer(),
+              Text(S.t('radarHeavy'),
+                  textDirection: S.rtl ? TextDirection.rtl : TextDirection.ltr, style: Hw.t(11, c: Hw.soft)),
             ]),
-          ),
-        ),
-        const SizedBox(height: 4),
-        SizedBox(
-          width: 96,
-          child: Row(children: [
-            Text(S.t('radarLight'), style: Hw.t(11, c: Hw.soft)),
-            const Spacer(),
-            Text(S.t('radarHeavy'), style: Hw.t(11, c: Hw.soft)),
           ]),
         ),
-      ]);
+      );
 
   Widget _glass(Widget child) => Container(
         decoration: BoxDecoration(

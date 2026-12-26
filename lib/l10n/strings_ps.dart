@@ -252,6 +252,7 @@ const Map<String, String> psStrings = {
   "radarPast": "وروستي 2 ساعته",
   "radarErr": "رادار اوس نشته. انټرنېټ وګورئ.",
   "radarLight": "لږ",
+  "radarNone": "په دې سیمه کې د باران رادار نشته.",
   "radarHeavy": "ډېر",
   "todaySum": "نن په یوه کرښه کې",
   "sRainNow": "اوس باران اوري",

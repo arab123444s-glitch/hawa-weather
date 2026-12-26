@@ -252,6 +252,7 @@ const Map<String, String> zhStrings = {
   "radarPast": "过去 2 小时",
   "radarErr": "雷达暂不可用，请检查网络。",
   "radarLight": "小",
+  "radarNone": "该地区没有降雨雷达。",
   "radarHeavy": "大",
   "todaySum": "一句话看今天",
   "sRainNow": "正在下雨",

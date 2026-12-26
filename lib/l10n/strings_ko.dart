@@ -252,6 +252,7 @@ const Map<String, String> koStrings = {
   "radarPast": "지난 2시간",
   "radarErr": "지금은 레이더를 볼 수 없습니다. 인터넷을 확인하세요.",
   "radarLight": "약함",
+  "radarNone": "이 지역에는 강우 레이더가 없습니다.",
   "radarHeavy": "강함",
   "todaySum": "오늘 한 줄 요약",
   "sRainNow": "지금 비",
